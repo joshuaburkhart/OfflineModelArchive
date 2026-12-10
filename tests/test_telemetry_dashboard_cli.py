@@ -91,6 +91,11 @@ def get(url: str) -> tuple[int, bytes]:
         return e.code, e.read()
 
 
+def headers(url: str) -> dict[str, str]:
+    with urllib.request.urlopen(url, timeout=5) as r:
+        return dict(r.headers)
+
+
 @pytest.fixture
 def serve():  # type: ignore[no-untyped-def]
     servers = []
@@ -111,8 +116,13 @@ def test_dashboard_demo_endpoints(serve) -> None:  # type: ignore[no-untyped-def
     base = serve(DemoProvider())
     code, body = get(base + "/")
     assert code == 200 and b'id="initial"' in body and b"<\\/" not in body.split(b"<script")[0]
+    for control in (b'id="theme-light"', b'id="units-bits"', b'id="hide-done"', b'id="smooth"'):
+        assert control in body
+    h = headers(base + "/")
+    assert "script-src 'self'" in h["Content-Security-Policy"] and h["X-Frame-Options"] == "DENY"
     for path in (
         "/app.js",
+        "/prefs.js",
         "/style.css",
         "/state.json",
         "/perf.json",
@@ -152,7 +162,7 @@ def test_cli_init_and_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert main(["-c", str(tmp_path / "missing.toml"), "status"]) == 2
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert "oma 0.1.0" in capsys.readouterr().out
+    assert "oma 0.2.0" in capsys.readouterr().out
 
 
 def test_archive_rate_is_steady_when_state_updates_slower_than_sampling(tmp_path: Path) -> None:

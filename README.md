@@ -49,8 +49,11 @@ onto removable drives:
 - **Guards.** Downloads pause when free space drops below a threshold, or when the archive
   disappears (drive unplugged). Nothing is ever written to the empty mount point left behind.
 - **Live dashboard** (local only):
+  - a settings toolbar: theme (Auto / Light / Dark), speed units (MB/s or Mbit/s) and
+    hide completed models; your choices are saved in the browser
   - progress per model, per tier and overall
-  - a smooth scrolling chart of archive download speed against system network traffic
+  - a smooth scrolling chart of archive download speed against system network traffic, with a
+    1/5/10-minute window, a smoothing slider, and legend entries that show or hide each line
   - drive usage: other data, archive, still to download, and free space after
   - an interactive score-vs-size chart
   - recent events
@@ -88,6 +91,11 @@ oma status
 > and install into it with `pip --python /path/to/venv/bin/python install …`.
 
 To try the dashboard with no config or downloads: `oma dashboard --demo`.
+
+**Dashboard settings** live in the toolbar at the top right and are remembered per browser. You
+can also force a theme for one visit with a link such as `http://127.0.0.1:8765/?theme=dark`
+(or `light`, `system`). The page follows your system's reduced-motion setting (the chart then
+updates once per second instead of scrolling) and pauses polling while the tab is hidden.
 
 ## Configuring models
 

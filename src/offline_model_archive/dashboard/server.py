@@ -18,7 +18,24 @@ from offline_model_archive.events import EventLog, read_json
 from offline_model_archive.perf import perf_points
 from offline_model_archive.telemetry import Telemetry
 
-STATIC = {"/app.js": "application/javascript", "/style.css": "text/css"}
+STATIC = {
+    "/app.js": "application/javascript",
+    "/prefs.js": "application/javascript",
+    "/style.css": "text/css",
+}
+
+# Scripts only from this server (no inline or third-party code). Inline style attributes are used
+# for progress widths. The inlined first-frame data is a non-executable JSON <script> block.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
 
 
 class DataProvider(Protocol):
@@ -105,7 +122,8 @@ def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHand
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in SECURITY_HEADERS.items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

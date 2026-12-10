@@ -5,9 +5,25 @@ const $ = (s) => document.querySelector(s);
 const ICON = { downloading: "↓", verifying: "✓?", done: "✓", paused: "❚❚", queued: "…", planned: "○",
   error: "✕", blocked: "⊘", skipped: "–", "needs-review": "?" };
 
-const params = new URLSearchParams(location.search);
-if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
+/* ---------------- preferences (persisted in localStorage) ---------------- */
+const boot = window.OMA_PREFS || { KEY: "oma.prefs", saved: {}, urlTheme: null };
+const DEFAULTS = { theme: "system", units: "bytes", hideDone: false, windowS: 300, smooth: 1, hidden: [] };
+const prefs = { ...DEFAULTS, ...boot.saved };
+if (![60, 300, 600].includes(+prefs.windowS)) prefs.windowS = DEFAULTS.windowS;
+prefs.smooth = Math.min(15, Math.max(1, +prefs.smooth || 1));
+if (!Array.isArray(prefs.hidden)) prefs.hidden = [];
+let theme = boot.urlTheme || prefs.theme;
 
+function savePrefs() {
+  try { localStorage.setItem(boot.KEY, JSON.stringify(prefs)); } catch (e) { /* storage disabled */ }
+}
+function applyTheme(value) {
+  theme = value;
+  if (value === "light" || value === "dark") document.documentElement.dataset.theme = value;
+  else delete document.documentElement.dataset.theme;
+}
+
+/* ---------------- formatting ---------------- */
 function bytes(b) {
   if (b == null) return "–";
   b = +b;
@@ -17,7 +33,16 @@ function bytes(b) {
   if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB";
   return (b / 1e3).toFixed(0) + " KB";
 }
-const rate = (b) => (b > 1 ? bytes(b) + "/s" : "–");
+function rate(b) {
+  if (!(b > 1)) return "–";
+  if (prefs.units === "bits") {
+    const v = b * 8;
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + " Gbit/s";
+    if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + " Mbit/s";
+    return (v / 1e3).toFixed(0) + " kbit/s";
+  }
+  return bytes(b) + "/s";
+}
 function eta(s) {
   if (!s) return "–";
   s = Math.round(s);
@@ -28,7 +53,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const cssVar = (name) => getComputedStyle($(".viz-root")).getPropertyValue(name).trim();
 
 /* ---------------- summary + queue ---------------- */
+let lastState = null;
 function renderState(st) {
+  lastState = st;
   if (!st) { $("#sub").textContent = "waiting for manager state…"; return; }
   const age = Date.now() / 1000 - (st.updated_epoch || Date.parse(st.updated) / 1000);
   $("#sub").innerHTML = `State updated ${esc(st.updated.replace("T", " "))} · ` +
@@ -53,11 +80,16 @@ function renderState(st) {
 
   const tiers = {};
   st.models.forEach((m) => (tiers[m.tier] ??= { label: m.tier_label, ms: [] }).ms.push(m));
-  $("#queue").innerHTML = `<div class="title">Download queue</div><div class="sub">Status · model · minimum hardware · progress · size · speed · ETA</div>` +
+  const hiddenTotal = prefs.hideDone ? counts.done || 0 : 0;
+  $("#queue").innerHTML = `<h2 class="title">Download queue</h2><div class="sub">Status · model · minimum hardware · progress · size · speed · ETA` +
+    (hiddenTotal ? ` · ${hiddenTotal} completed hidden` : "") + `</div>` +
     Object.values(tiers).map((t) => {
       const d = t.ms.reduce((a, m) => a + m.done_bytes, 0), T = t.ms.reduce((a, m) => a + m.total_bytes, 0);
+      const shown = prefs.hideDone ? t.ms.filter((m) => m.status !== "done") : t.ms;
+      const hidden = t.ms.length - shown.length;
       return `<div class="tier"><h3><span>${esc(t.label)}</span><span>${bytes(d)} / ${bytes(T)}</span></h3>` +
-        t.ms.map(row).join("") + "</div>";
+        shown.map(row).join("") +
+        (hidden ? `<div class="hidden-note">✓ ${hidden} completed model${hidden > 1 ? "s" : ""} hidden</div>` : "") + "</div>";
     }).join("");
 }
 
@@ -68,7 +100,7 @@ function row(m) {
   const srcs = [...new Set(m.active_files.map((f) => (f.source === "huggingface" ? "HF" : f.source)))].join("+");
   const act = n ? ` · ${n} file${n > 1 ? "s" : ""} ${phases} via ${srcs}` : "";
   const dl = m.status === "downloading";
-  return `<div class="row"><span class="badge b-${m.status}"><i>${ICON[m.status] || ""}</i>${m.status}</span>
+  return `<div class="row"><span class="badge b-${m.status}"><i aria-hidden="true">${ICON[m.status] || ""}</i>${m.status}</span>
     <div><div class="name" title="${esc(m.repo)}">${esc(m.name)}</div>
       <div class="meta">${esc(m.min_hw)}${m.score != null ? " · score " + m.score : ""}${act}</div></div>
     <div><div class="bar ${m.status}"><span style="width:${p}%"></span></div>
@@ -151,7 +183,46 @@ const SERIES = [
   { key: "rx", label: "System receive", color: "--series-3", fill: false },
   { key: "tx", label: "System send", color: "--series-2", fill: false },
 ];
-const net = { samples: [], interval: 1, windowS: 300, ymax: 1e6, hoverX: null, available: true, clockSkew: 0 };
+const net = { samples: [], interval: 1, ymax: 1e6, hoverX: null, available: true, clockSkew: 0, disk: null };
+const visibleSeries = () => SERIES.filter((s) => !prefs.hidden.includes(s.key));
+
+/** Moving average over the last `prefs.smooth` samples (by sample count, skipping gaps). */
+function smoothed(samples, key) {
+  const k = prefs.smooth, out = new Array(samples.length);
+  let sum = 0, n = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i][key];
+    if (v == null) { sum = 0; n = 0; out[i] = null; continue; }
+    sum += v; n++;
+    if (n > k) { sum -= samples[i - k][key]; n = k; }
+    out[i] = sum / n;
+  }
+  return out;
+}
+
+function buildLegend() {
+  $("#netlegend").innerHTML = SERIES.map((s) =>
+    `<button type="button" data-key="${s.key}" style="--c:var(${s.color})" aria-pressed="${!prefs.hidden.includes(s.key)}"` +
+    ` title="Show or hide this line">${s.label}<b data-v></b></button>`).join("");
+  $("#netlegend").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const key = btn.dataset.key, on = prefs.hidden.includes(key);
+    prefs.hidden = on ? prefs.hidden.filter((k) => k !== key) : [...prefs.hidden, key];
+    btn.setAttribute("aria-pressed", String(on));
+    savePrefs();
+    redrawNow();
+  });
+}
+function updateLegend() {
+  const n = net.samples.length;
+  for (const s of SERIES) {
+    const vals = smoothed(net.samples.slice(-Math.max(prefs.smooth, 1)), s.key);
+    const v = n ? vals[vals.length - 1] : null;
+    const el = $(`#netlegend button[data-key="${s.key}"] b`);
+    if (el) el.textContent = v != null ? rate(v) : "–";
+  }
+}
 
 function mergeTelemetry(t) {
   if (!t) return;
@@ -160,12 +231,10 @@ function mergeTelemetry(t) {
   const last = net.samples.length ? net.samples[net.samples.length - 1].t : -Infinity;
   for (const s of t.samples) if (s.t > last) net.samples.push(s);
   if (net.samples.length) net.clockSkew = Date.now() / 1000 - net.samples[net.samples.length - 1].t;
-  const keep = 700;
-  if (net.samples.length > keep) net.samples.splice(0, net.samples.length - keep);
+  if (net.samples.length > 700) net.samples.splice(0, net.samples.length - 700);
+  net.disk = t.disk;
   renderDisk(t.disk);
-  const lastS = net.samples[net.samples.length - 1] || {};
-  $("#netlegend").innerHTML = SERIES.map((s) =>
-    `<span style="--c:var(${s.color})">${s.label}<b>${lastS[s.key] != null ? rate(lastS[s.key]) : "–"}</b></span>`).join("");
+  updateLegend();
   $("#netnote").textContent = net.available ? "" : "System network counters are unavailable on this OS; showing archive download only.";
 }
 
@@ -175,22 +244,26 @@ function niceMax(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
-function drawNet() {
+function drawNet(ease = true) {
   const c = $("#netchart"), box = c.parentElement, dpr = window.devicePixelRatio || 1;
   const W = box.clientWidth, H = box.clientHeight;
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   const g = c.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
-  const L = 58, R = 8, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
+  const L = 66, R = 8, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
+  const windowS = prefs.windowS;
   // Render slightly in the past so new samples slide in smoothly from the right edge.
   const now = Date.now() / 1000 - net.clockSkew - net.interval * 1.2;
-  const t0 = now - net.windowS;
-  const X = (t) => L + ((t - t0) / net.windowS) * pw;
-  const vis = net.samples.filter((s) => s.t >= t0 - 2 * net.interval);
+  const t0 = now - windowS;
+  const X = (t) => L + ((t - t0) / windowS) * pw;
+  const first = net.samples.findIndex((s) => s.t >= t0 - 2 * net.interval - prefs.smooth);
+  const vis = first < 0 ? [] : net.samples.slice(first);
+  const series = visibleSeries().map((se) => ({ ...se, vals: smoothed(vis, se.key) }));
   let peak = 0;
-  for (const s of vis) for (const se of SERIES) if (s[se.key] != null) peak = Math.max(peak, s[se.key]);
-  net.ymax += (niceMax(peak * 1.1) - net.ymax) * 0.08; // ease the scale
+  for (const se of series) for (let i = 0; i < vis.length; i++) if (vis[i].t >= t0 && se.vals[i] != null) peak = Math.max(peak, se.vals[i]);
+  const target = niceMax(peak * 1.1);
+  net.ymax = ease ? net.ymax + (target - net.ymax) * 0.08 : target; // ease the scale
   const Y = (v) => T + ph - (v / net.ymax) * ph;
 
   g.font = "10.5px system-ui, sans-serif"; g.fillStyle = cssVar("--text-secondary"); g.strokeStyle = cssVar("--border"); g.lineWidth = 1;
@@ -201,20 +274,23 @@ function drawNet() {
     g.textAlign = "right"; g.fillText(v ? rate(v) : "0", L - 6, y + 3);
   }
   g.textAlign = "center";
-  const stepS = net.windowS <= 60 ? 15 : net.windowS <= 300 ? 60 : 120;
-  for (let a = 0; a <= net.windowS; a += stepS) g.fillText(a === 0 ? "now" : `-${a >= 60 ? a / 60 + "m" : a + "s"}`, L + pw - (a / net.windowS) * pw, H - 5);
+  const stepS = windowS <= 60 ? 15 : windowS <= 300 ? 60 : 120;
+  for (let a = 0; a <= windowS; a += stepS) {
+    g.textAlign = a === 0 ? "right" : a === windowS ? "left" : "center"; // keep edge labels inside
+    g.fillText(a === 0 ? "now" : `-${a >= 60 ? a / 60 + "m" : a + "s"}`, L + pw - (a / windowS) * pw, H - 5);
+  }
 
   g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
-  for (const se of [...SERIES].reverse()) {
+  for (const se of [...series].reverse()) {
     const col = cssVar(se.color);
     const segs = []; let cur = [];
-    for (const s of vis) { if (s[se.key] == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push([X(s.t), Y(s[se.key])]); }
+    vis.forEach((s, i) => { if (se.vals[i] == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push([X(s.t), Y(se.vals[i])]); });
     if (cur.length) segs.push(cur);
     for (const pts of segs) {
       if (pts.length < 2) continue;
       const path = new Path2D();
       path.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length - 1; i++) { // midpoint quadratic smoothing
+      for (let i = 1; i < pts.length - 1; i++) { // midpoint quadratic smoothing of the drawn curve
         const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
         path.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
       }
@@ -231,23 +307,34 @@ function drawNet() {
 
   const tip = $("#nettip");
   if (net.hoverX != null && net.hoverX >= L && net.hoverX <= W - R && vis.length) {
-    const t = t0 + ((net.hoverX - L) / pw) * net.windowS;
-    let best = vis[0];
-    for (const s of vis) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
-    const x = X(best.t);
+    const t = t0 + ((net.hoverX - L) / pw) * windowS;
+    let bi = 0;
+    vis.forEach((s, i) => { if (Math.abs(s.t - t) < Math.abs(vis[bi].t - t)) bi = i; });
+    const x = X(vis[bi].t);
     g.strokeStyle = cssVar("--text-secondary"); g.lineWidth = 1; g.setLineDash([3, 3]);
     g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); g.setLineDash([]);
-    for (const se of SERIES) if (best[se.key] != null) {
+    for (const se of series) if (se.vals[bi] != null) {
       g.fillStyle = cssVar(se.color); g.strokeStyle = cssVar("--surface-1"); g.lineWidth = 2;
-      g.beginPath(); g.arc(x, Y(best[se.key]), 4, 0, 6.3); g.fill(); g.stroke();
+      g.beginPath(); g.arc(x, Y(se.vals[bi]), 4, 0, 6.3); g.fill(); g.stroke();
     }
-    const ago = Math.max(0, Math.round(now - best.t + net.interval * 1.2));
-    tip.innerHTML = `<b>${ago}s ago</b><br>` + SERIES.map((se) => `${se.label}: ${best[se.key] != null ? rate(best[se.key]) : "–"}`).join("<br>");
+    const ago = Math.max(0, Math.round(now - vis[bi].t + net.interval * 1.2));
+    tip.innerHTML = `<b>${ago}s ago</b>${prefs.smooth > 1 ? ` · ${prefs.smooth}s average` : ""}<br>` +
+      series.map((se) => `${se.label}: ${se.vals[bi] != null ? rate(se.vals[bi]) : "–"}`).join("<br>");
     tip.style.display = "block";
-    tip.style.left = Math.min(x + 12, W - 190) + "px"; tip.style.top = "10px";
+    tip.style.left = Math.min(x + 12, W - 200) + "px"; tip.style.top = "10px";
   } else tip.style.display = "none";
 }
-function frame() { drawNet(); requestAnimationFrame(frame); }
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let rafId = 0;
+function frame() { drawNet(); rafId = requestAnimationFrame(frame); }
+function startAnimation() {
+  cancelAnimationFrame(rafId);
+  if (!reducedMotion.matches) rafId = requestAnimationFrame(frame);
+}
+/** Redraw immediately (used after setting changes and, with reduced motion, after each sample). */
+function redrawNow() { drawNet(false); updateLegend(); }
+reducedMotion.addEventListener("change", () => { startAnimation(); redrawNow(); });
 
 function renderDisk(d) {
   if (!d) { $("#disk").innerHTML = `<div class="sub">Drive not available.</div>`; return; }
@@ -260,42 +347,80 @@ function renderDisk(d) {
     ["rem", "var(--seq-250)", "Still to download", d.remaining_bytes],
     ["free", "var(--track)", "Free after download", Math.max(0, after)],
   ];
+  const summary = rows.map(([, , l, v]) => `${l} ${bytes(v)}`).join(", ");
   $("#disk").innerHTML =
-    `<div class="diskbar" role="img" aria-label="Disk usage"><i class="other" style="width:${pct(other)}%"></i><i class="arch" style="width:${pct(arch)}%"></i><i class="rem" style="width:${pct(rem)}%"></i><i class="free"></i></div>` +
+    `<div class="diskbar" role="img" aria-label="Disk usage: ${esc(summary)}"><i class="other" style="width:${pct(other)}%"></i><i class="arch" style="width:${pct(arch)}%"></i><i class="rem" style="width:${pct(rem)}%"></i><i class="free"></i></div>` +
     `<div class="disklist">` + rows.map(([, c, l, v]) => `<span class="sw" style="background:${c}"></span><span>${l}</span><span class="num">${bytes(v)}</span>`).join("") +
     `<span></span><span class="tot">Partition size</span><span class="num tot">${bytes(d.total)}</span></div>` +
     (after < 0 ? `<div class="banner crit">✕ Not enough space: the remaining downloads exceed free space by ${bytes(-after)}.</div>` : "");
 }
 
+/* ---------------- settings controls ---------------- */
+function bindControls() {
+  const check = (name, value) => { const el = document.querySelector(`input[name="${name}"][value="${value}"]`); if (el) el.checked = true; };
+  check("theme", theme);
+  check("units", prefs.units);
+  check("win", String(prefs.windowS));
+  $("#hide-done").checked = !!prefs.hideDone;
+  $("#smooth").value = prefs.smooth;
+  const smoothLabel = () => ($("#smooth-out").textContent = prefs.smooth > 1 ? `${prefs.smooth} s` : "off");
+  smoothLabel();
+
+  document.querySelectorAll('input[name="theme"]').forEach((el) => el.addEventListener("change", () => {
+    prefs.theme = el.value;
+    applyTheme(el.value);
+    savePrefs();
+    if (boot.urlTheme) { // an explicit choice replaces the ?theme= override from the URL
+      const url = new URL(location.href);
+      url.searchParams.delete("theme");
+      history.replaceState(null, "", url);
+      boot.urlTheme = null;
+    }
+    redrawNow(); // canvas colors are read from CSS variables
+  }));
+  document.querySelectorAll('input[name="units"]').forEach((el) => el.addEventListener("change", () => {
+    prefs.units = el.value; savePrefs(); renderState(lastState); redrawNow();
+  }));
+  document.querySelectorAll('input[name="win"]').forEach((el) => el.addEventListener("change", () => {
+    prefs.windowS = +el.value; savePrefs(); redrawNow();
+  }));
+  $("#hide-done").addEventListener("change", (e) => {
+    prefs.hideDone = e.target.checked; savePrefs(); renderState(lastState);
+  });
+  $("#smooth").addEventListener("input", (e) => {
+    prefs.smooth = +e.target.value; smoothLabel(); savePrefs(); redrawNow();
+  });
+  // If the OS theme changes while on "Auto", repaint the canvas with the new colors.
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (theme === "system") redrawNow(); });
+}
+
 /* ---------------- polling ---------------- */
 async function poll() {
+  if (document.hidden) return;
   try { const r = await fetch("state.json"); renderState(r.ok ? await r.json() : null); } catch (e) { renderState(null); }
-  try { $("#events").textContent = (await (await fetch("events")).text()).replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  "); } catch (e) {}
+  try { $("#events").textContent = (await (await fetch("events")).text()).replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  "); } catch (e) { /* keep last */ }
 }
 async function pollNet() {
-  try { mergeTelemetry(await (await fetch("telemetry.json")).json()); } catch (e) {}
+  if (document.hidden) return;
+  try { mergeTelemetry(await (await fetch("telemetry.json")).json()); } catch (e) { return; }
+  if (reducedMotion.matches) redrawNow();
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollNet(); } });
 
-document.querySelectorAll("#win button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll("#win button").forEach((x) => x.classList.toggle("on", x === b));
-  net.windowS = +b.dataset.w;
-}));
 const canvas = $("#netchart");
-canvas.addEventListener("mousemove", (e) => { net.hoverX = e.offsetX; });
-canvas.addEventListener("mouseleave", () => { net.hoverX = null; });
+canvas.addEventListener("mousemove", (e) => { net.hoverX = e.offsetX; if (reducedMotion.matches) redrawNow(); });
+canvas.addEventListener("mouseleave", () => { net.hoverX = null; if (reducedMotion.matches) redrawNow(); });
 
+/* ---------------- start ---------------- */
+bindControls();
+buildLegend();
 const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent || "{}");
 renderState(initial.state);
 renderPerf(initial.perf);
 mergeTelemetry(initial.telemetry);
 if (initial.events) $("#events").textContent = initial.events.join("\n").replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  ");
-if (initial.telemetry && initial.telemetry.samples.length) { // start at the right scale, no ease-in
-  let peak = 0;
-  for (const s of initial.telemetry.samples) for (const se of SERIES) if (s[se.key] != null) peak = Math.max(peak, s[se.key]);
-  net.ymax = niceMax(peak * 1.1);
-}
-drawNet(); // first frame synchronously (complete page on first paint)
-requestAnimationFrame(frame);
+drawNet(false); // first frame synchronously at the right scale (complete page on first paint)
+startAnimation();
 setTimeout(() => $(".viz-root").classList.add("ready"), 50); // enable transitions after first paint
 setInterval(poll, 2000);
 setInterval(pollNet, 1000);
