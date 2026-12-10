@@ -325,3 +325,24 @@ def test_config_models_take_precedence_over_discovered(tmp_path: Path) -> None:
     specs = effective_models(cfg)
     assert [(s.id, s.name) for s in specs] == [("dup", "Mine"), ("new", "New")]
     assert specs[1].tier == "t0" and specs[1].origin == "scan"
+
+
+def test_scan_does_not_add_models_the_archived_runtime_cannot_run(tmp_path: Path) -> None:
+    from offline_model_archive.manifest import ManifestModel, save_manifest
+
+    cfg = scan_config(tmp_path)
+    models = load_manifest(cfg.paths.manifest)
+    rt = ManifestModel(id="llama.cpp-b1", name="llama.cpp", tier="runtimes", tier_label="R", repo="ggml-org/llama.cpp",
+                       revision="b1", kind="runtime", source="github", provides=["qwen3"])  # fmt: skip
+    save_manifest(cfg.paths.manifest, [rt, *models])
+    hub = scan_hub()
+    real_info = hub.model_info
+    hub.model_info = lambda repo_id, **kw: SimpleNamespace(
+        **{**vars(real_info(repo_id, **kw)), "gguf": {"architecture": "brandnew"}}
+    )  # type: ignore[method-assign]
+    report = run_scan(
+        cfg, hub=hub, fetcher=FakeFetcher({}), catalog=scan_catalog(), free_bytes=10**15
+    )
+    better = next(c for c in report["candidates"] if c["name"] == "Better Model")
+    assert better["decision"] == "suggest" and "newer llama.cpp than b1" in better["reason"]
+    assert load_discovered(cfg)["models"] == []

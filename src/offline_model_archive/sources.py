@@ -55,6 +55,21 @@ class ModelScopeSource:
         return {}  # never forward a Hugging Face token to another service
 
 
+class DirectSource:
+    """Files that carry their own URL (GitHub release assets, wheels). No credentials sent."""
+
+    missing_statuses: tuple[int, ...] = ()
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def url(self, repo: str, revision: str, path: str) -> str:
+        raise LookupError("direct files use their recorded URL")
+
+    def headers(self) -> dict[str, str]:
+        return {}
+
+
 def build_sources(names: tuple[str, ...]) -> dict[str, Source]:
     registry: dict[str, type[HuggingFaceSource] | type[ModelScopeSource]] = {
         "huggingface": HuggingFaceSource,

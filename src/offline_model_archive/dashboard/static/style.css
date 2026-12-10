@@ -134,6 +134,7 @@ h1 { font-size: 20px; margin: 0 0 2px; }
 .row .err.soft { color: var(--warn-text); }
 .b-error, .b-blocked { color: var(--crit-text); }
 .b-planned, .b-skipped, .b-needs-review { color: var(--text-secondary); }
+.b-needs-runtime { color: var(--warn-text); }
 .err { grid-column: 2 / -1; font-size: 11.5px; color: var(--crit-text); margin-top: -4px; }
 
 #events { font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow-x: auto; color: var(--text-secondary); max-height: 300px; overflow-y: auto; margin: 6px 0 0; }

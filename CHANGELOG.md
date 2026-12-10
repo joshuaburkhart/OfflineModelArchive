@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 (2026-12-10)
+
+- Runtime components in the queue: GitHub-release runtimes (llama.cpp builds + source, verified
+  against GitHub digests) and a pip-resolved Python wheelhouse, queued before their first dependent
+- GGUF architecture check against the archived llama.cpp build; unsupported models are marked
+  `needs-runtime` instead of downloading
+- Existing runtime files are adopted without re-downloading; no hub credentials sent to other hosts
+- Example library: llama.cpp and wheelhouse runtimes; ERNIE 5.5 moved to a reference entry
+
 ## 0.3.0 (2026-12-10)
 
 - New model scan (`oma scan`, daily `oma-scan.timer`): finds open-weight models beyond the

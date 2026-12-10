@@ -65,6 +65,15 @@ class ModelSpec:
     ollama: str | None = None  # optional Ollama tag used to cross-check the size, e.g. "qwen3.5:2b"
     origin: str = "config"  # config | scan
     provenance: Mapping[str, Any] | None = None
+    kind: str = "model"  # model | runtime
+    source: str = "huggingface"  # huggingface | github | pypi
+    release: str | None = None  # github: a tag, or "latest-build"
+    include_source: bool = False  # github: also archive the tagged source tarball
+    requirements: tuple[str, ...] = ()  # pypi: requirement specifiers
+    platforms: tuple[str, ...] = ()  # pypi: wheel platform tags
+    python: str = "3.10"  # pypi: target Python version
+    index_urls: tuple[str, ...] = ()  # pypi: extra package indexes
+    requires: tuple[str, ...] = ()  # override automatic runtime requirements
 
 
 @dataclass(frozen=True)
@@ -86,6 +95,9 @@ class ArchiveSettings:
     mirrors: tuple[str, ...] = KNOWN_MIRRORS
     docs: tuple[str, ...] = DEFAULT_DOCS
 
+
+RUNTIME_TIER = "runtimes"
+SOURCES = ("huggingface", "github", "pypi")
 
 DEFAULT_QUANTS = (
     "UD-Q4_K_XL",
@@ -224,6 +236,7 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
     if not isinstance(tiers_raw, Mapping) or not tiers_raw:
         raise ConfigError('[tiers] must map tier ids to labels, e.g. t0-edge = "Edge / CPU"')
     tiers = {str(k): str(v) for k, v in tiers_raw.items()}
+    tiers.setdefault(RUNTIME_TIER, "Runtimes · software needed to run the models")
     for tier_id in tiers:
         if not ID_RE.match(tier_id):
             raise ConfigError(
@@ -234,9 +247,20 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
     seen: set[str] = set()
     for i, raw in enumerate(data.get("models", [])):
         where = f"models[{i}]"
-        for key in ("id", "name", "tier", "repo", "include"):
+        kind = str(raw.get("kind", "model"))
+        src = str(raw.get("source", "huggingface"))
+        if kind not in ("model", "runtime"):
+            raise ConfigError(f"{where}: kind must be 'model' or 'runtime'")
+        if src not in SOURCES:
+            raise ConfigError(f"{where}: source must be one of {SOURCES}")
+        if kind == "runtime":
+            raw = {"tier": RUNTIME_TIER, **raw}
+        required = ["id", "name", "tier"] + ([] if src == "pypi" else ["repo", "include"])
+        for key in required:
             if key not in raw:
                 raise ConfigError(f"{where}: missing required key {key!r}")
+        if src == "pypi" and not raw.get("requirements"):
+            raise ConfigError(f"{where}: a pypi runtime needs `requirements`")
         mid = str(raw["id"])
         where = f"model {mid!r}"
         if not ID_RE.match(mid):
@@ -246,9 +270,9 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
         seen.add(mid)
         if raw["tier"] not in tiers:
             raise ConfigError(f"{where}: tier {raw['tier']!r} is not defined in [tiers]")
-        if not re.match(r"^[\w.-]+/[\w.-]+$", str(raw["repo"])):
+        if src != "pypi" and not re.match(r"^[\w.-]+/[\w.-]+$", str(raw["repo"])):
             raise ConfigError(f"{where}: repo must look like 'owner/name'")
-        include = _strs(raw["include"], f"{where}.include")
+        include = _strs(raw.get("include", ["*.whl"]), f"{where}.include")
         if not include:
             raise ConfigError(f"{where}: include must list at least one pattern")
         models.append(
@@ -256,7 +280,7 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
                 id=mid,
                 name=str(raw["name"]),
                 tier=str(raw["tier"]),
-                repo=str(raw["repo"]),
+                repo=str(raw.get("repo", "pypi")),
                 include=include,
                 exclude=_strs(raw.get("exclude"), f"{where}.exclude"),
                 extra=_strs(raw.get("extra"), f"{where}.extra"),
@@ -266,6 +290,17 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
                 revision=str(raw["revision"]) if raw.get("revision") else None,
                 upstream=str(raw["upstream"]) if raw.get("upstream") else None,
                 ollama=str(raw["ollama"]) if raw.get("ollama") else None,
+                kind=kind,
+                source=src,
+                release=str(raw["release"]) if raw.get("release") else None,
+                include_source=bool(raw.get("include_source", False)),
+                requirements=_strs(raw.get("requirements"), f"{where}.requirements"),
+                platforms=_strs(
+                    raw.get("platforms", ["manylinux_2_28_x86_64"]), f"{where}.platforms"
+                ),
+                python=str(raw.get("python", "3.10")),
+                index_urls=_strs(raw.get("index_urls"), f"{where}.index_urls"),
+                requires=_strs(raw.get("requires"), f"{where}.requires"),
             )
         )
     if not models:

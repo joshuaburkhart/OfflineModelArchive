@@ -159,6 +159,24 @@ per byte you carry.
 The example scores are the Artificial Analysis Intelligence Index v5 as of December 2026.
 Rankings change quickly, so check current leaderboards before you build your own list.
 
+## Runtimes: everything needed to run the models
+
+Model files alone don't run. `oma` downloads the runtimes as queue items too, with the same resume,
+checksum verification and dashboard rows:
+
+| Runtime | What it's for | Source |
+|---|---|---|
+| **llama.cpp** builds for Linux, macOS and Windows (CPU, Vulkan, CUDA, Metal) plus source | Runs every GGUF model (`llama-server` = local web chat and API) | GitHub releases, verified against GitHub's sha256 digests |
+| **Python wheelhouse** (torch CPU, transformers, gguf, …) for each platform | Converts or serves full-precision checkpoints offline | Resolved by pip; each wheel verified against its index sha256 |
+
+- **Queue placement:** each runtime is queued just before the first model that needs it, so an
+  all-GGUF queue starts with llama.cpp.
+- **Architecture check:** every GGUF model's architecture (from Hugging Face) is checked against
+  the architectures the archived llama.cpp build supports (read from that build's source). A model
+  that needs a newer runtime is marked **needs-runtime** and isn't downloaded. The scan won't add
+  such models.
+- **Instructions:** each runtime folder gets a `RUN.md` explaining which file suits which machine.
+
 ## New model scan
 
 New models appear every week, and most of them aren't worth carrying. `oma scan` (run daily by

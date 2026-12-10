@@ -141,10 +141,11 @@ def download(job: Job) -> None:
     job.mark0 = job.done
     if have < f.size:
         job.phase = "downloading"
-        headers = job.source.headers()
+        # Runtime components carry their own URL; never send hub credentials to other hosts.
+        headers = {} if f.url else job.source.headers()
         if have:
             headers["Range"] = f"bytes={have}-"
-        url = job.source.url(job.repo, job.revision, f.path)
+        url = f.url or job.source.url(job.repo, job.revision, f.path)
         timeout = httpx.Timeout(job.timeout, connect=30.0)
         with (
             httpx.Client(follow_redirects=True, timeout=timeout) as client,

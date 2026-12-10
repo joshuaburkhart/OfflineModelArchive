@@ -22,6 +22,7 @@ class FileEntry:
     size: int
     sha256: str | None = None  # LFS files
     blob_id: str | None = None  # small git files: sha1 of "blob <size>\0<content>"
+    url: str | None = None  # direct download URL (runtime components); None = model repo source
 
     @property
     def is_weight(self) -> bool:
@@ -46,6 +47,11 @@ class ManifestModel:
     upstream: str | None = None  # the original model repo this build derives from
     origin: str = "config"  # config | scan
     provenance: dict[str, Any] = field(default_factory=dict)  # where score/size/weights came from
+    kind: str = "model"  # model | runtime
+    source: str = "huggingface"
+    arch: str | None = None  # GGUF architecture (models)
+    provides: list[str] = field(default_factory=list)  # architectures a runtime can run
+    requires: list[str] = field(default_factory=list)  # runtime ids this model needs
     files: list[FileEntry] = field(default_factory=list)
 
     @property
@@ -66,6 +72,7 @@ class ManifestModel:
                 size=int(f["size"]),
                 sha256=f.get("sha256"),
                 blob_id=f.get("blob_id"),
+                url=f.get("url"),
             )
             for f in d.get("files", [])
         ]
@@ -133,7 +140,11 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
         upstream=spec.upstream,
         origin=spec.origin,
         provenance=dict(spec.provenance or {}),
+        kind=spec.kind,
+        source=spec.source,
     )
+    if spec.source != "huggingface":
+        return resolve_runtime(spec, entry)
     try:
         info = api.model_info(spec.repo, revision=spec.revision)
         entry.revision = info.sha
@@ -149,6 +160,13 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
             entry.upstream = (
                 str(base) if base else (None if "gguf" in spec.repo.lower() else spec.repo)
             )
+        gguf = getattr(info, "gguf", None)
+        arch = (
+            gguf.get("architecture")
+            if isinstance(gguf, dict)
+            else getattr(gguf, "architecture", None)
+        )
+        entry.arch = str(arch) if arch else None
         tree = api.list_repo_tree(spec.repo, recursive=True, revision=info.sha, expand=True)
         entry.files = select_files(tree, spec, config.archive.docs)
         entry.provenance.setdefault(
@@ -172,6 +190,51 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
         entry.status = "planned"
     else:
         entry.error = "no weight files matched the include patterns"
+    return entry
+
+
+def resolve_runtime(spec: ModelSpec, entry: ManifestModel) -> ManifestModel:
+    """Resolve a GitHub-release or PyPI-wheelhouse runtime component into pinned files."""
+    from offline_model_archive import runtimes
+
+    try:
+        if spec.source == "github":
+            release = runtimes.resolve_release(spec)
+            entry.revision = release["tag_name"]
+            raw = runtimes.github_files(spec, release)
+            entry.license = "see the project's LICENSE (in the source archive)"
+            entry.provides = runtimes.supported_architectures(spec.repo, entry.revision)
+            page = (
+                release.get("html_url")
+                or f"https://github.com/{spec.repo}/releases/tag/{entry.revision}"
+            )
+            entry.provenance.setdefault("size", {"source": "GitHub releases API", "url": page,
+                                                 "bytes": sum(int(f["size"]) for f in raw)})  # fmt: skip
+        else:
+            raw = runtimes.resolve_wheels(spec)
+            entry.revision = "pip-" + time.strftime("%Y%m%d")
+            entry.license = "per package (see each wheel's metadata)"
+            entry.provenance.setdefault("size", {"source": "PyPI / package indexes via pip report",
+                                                 "bytes": sum(int(f["size"]) for f in raw)})  # fmt: skip
+            entry.provenance["requirements"] = list(spec.requirements)
+        entry.provenance.setdefault("weights", [spec.source])
+        files = []
+        for f in raw:
+            safe_join(Path("/archive"), f["path"])
+            files.append(
+                FileEntry(path=f["path"], size=int(f["size"]), sha256=f.get("sha256"), url=f["url"])
+            )
+        entry.files = files
+    except UnsafePathError as e:
+        entry.error = str(e)
+        return entry
+    except Exception as e:  # network, GitHub or pip errors: surface them, keep going
+        entry.error = f"{type(e).__name__}: {str(e)[:200]}"
+        return entry
+    if entry.files:
+        entry.status = "planned"
+    else:
+        entry.error = "no release assets or wheels matched"
     return entry
 
 
@@ -204,4 +267,7 @@ def build_manifest(
             out.append(old[spec.id])
         else:
             out.append(resolve_model(api, spec, config))
+    from offline_model_archive.runtimes import assign_requirements
+
+    assign_requirements(config, out)
     return out

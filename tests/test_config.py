@@ -19,7 +19,8 @@ def test_example_template_is_valid(tmp_path: Path) -> None:
     cfg_file = tmp_path / "oma.toml"
     cfg_file.write_text(text.replace("/path/to/archive", str(tmp_path / "archive")))
     cfg = load_config(cfg_file)
-    assert len(cfg.models) == 19
+    assert len(cfg.models) == 20
+    assert [m.kind for m in cfg.models[:2]] == ["runtime", "runtime"]
     assert cfg.archive.mirrors == ("huggingface", "modelscope")
     assert cfg.reference and cfg.score_label.startswith("AA")
     assert all(m.tier in cfg.tiers for m in cfg.models)
