@@ -148,16 +148,54 @@ Tips:
 - For a gated repository, run `hf auth login`, accept the license on the model page, then
   `oma retry <id>`.
 
-### Choosing models by score per GB
+### The frontier: score × storage × VRAM
 
-`oma plot` writes the chart below (and the dashboard shows an interactive version). The dashed
-lines mark equal **points per 100 GB**, so models toward the upper left give the most capability
-per byte you carry.
+Every scored model is a point in three dimensions:
+- **Score:** the chosen leaderboard metric.
+- **Storage:** everything in its folder, i.e. what deleting it frees.
+- **Estimated VRAM:** the memory to run its smallest quantization fully on a GPU, plus its vision
+  projector, ×1.08, plus 1.5 GB for an 8k context. Override it per model with `vram_gb`.
 
-![Score vs. download size](docs/images/perf_vs_size.png)
+The **frontier** is the set of models that no other model beats on all three axes at once. The
+dashboard and `oma plot` draw it as a translucent staircase **surface**: for every storage and
+VRAM budget, it shows the best score reachable.
+- **On the surface (solid):** models worth keeping.
+- **Inside the shell (hollow):** some other model is at least as good with no more storage and
+  no more VRAM.
+- **Candidates from the scan (diamonds):** may change the surface.
 
-The example scores are the Artificial Analysis Intelligence Index v5 as of December 2026.
-Rankings change quickly, so check current leaderboards before you build your own list.
+Drag to rotate; presets show the 2D Storage × Score, VRAM × Score and top-down views.
+
+![Frontier surface](docs/images/frontier.png)
+
+### Storage-driven replacements (always your decision)
+
+Storage runs out long before interesting models do, so `oma` proposes **replacements** for every
+model inside the shell. Each proposal says exactly why. For example:
+
+> *MiMo-V2.6-Flash (score 27, 168.9 GB storage, ~183.9 GB VRAM) sits inside the frontier:
+> Qwen3.8-Flash-Next (already in the archive) scores 28 with 90.4 GB storage and ~99.1 GB VRAM.
+> Replacing it frees 168.9 GB of storage, needs 84.8 GB less VRAM, scores +1. MiMo-V2.6-Flash is
+> deleted only after Qwen3.8-Flash-Next is downloaded and verified.*
+
+- **Highlighting:** hover a proposal, or press **Show in 3D**, to highlight both models on the
+  surface. The model to delete gets a red ring, its replacement a green one.
+- **Approving:** done from the dashboard (a confirmation dialog names what will be deleted) or
+  with `oma approve <id>`.
+  - If the replacement isn't archived yet, it is downloaded first, ahead of the queue.
+  - The old folder is deleted only after the replacement is **complete and verified**.
+- **Record kept:** the removal and its explanation are recorded in `events.log` and
+  `_manager/removed.json`.
+- **Nothing is deleted without approval.** `oma reject <id>` keeps the model and remembers the
+  decision.
+- **Your config is never edited:** replaced models are retired in `_manager/discovered.json`.
+
+**Storage limit:** set `storage_limit_gb` in `[archive]`. When the archive reaches it, the queue
+pauses with a banner ("approve replacements or raise the limit"), and the scan stops adding
+models. Approved replacement downloads still proceed, since they free space once verified.
+
+The approval endpoint only accepts requests from this machine. Each request must carry a
+random token embedded in the page at startup; anything else gets a 403.
 
 ## Runtimes: everything needed to run the models
 
@@ -272,7 +310,9 @@ Archive layout:
 | `oma prioritize id…` | Move models to the front of the queue |
 | `oma retry id…` | Clear an error or blocked state |
 | `oma verify [id…]` | Re-hash completed models against `SHA256SUMS` (offline) |
-| `oma plot [-o FILE] [--demo]` | Score-vs-size PNG (needs the `[plot]` extra) |
+| `oma plot [-o FILE] [--demo] [--highlight ID]` | 3D frontier PNG (needs the `[plot]` extra) |
+| `oma replacements` | Models inside the shell, with what would replace them and why |
+| `oma approve ID [-y]` / `oma reject ID` | Decide on a replacement (deletion waits for verification) |
 | `oma scan [--dry-run]` | Look for new models beyond the score-per-GB frontier (run daily by the timer) |
 | `oma discoveries [-n N]` | Show the latest scan report |
 | `oma ignore key…` / `oma unignore key…` | Exclude scan candidates by name key or upstream repo |

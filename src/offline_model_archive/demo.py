@@ -202,3 +202,61 @@ def demo_scan(now: float | None = None) -> dict[str, Any]:
         "added": ["lfm3-1.7b"],
         "ollama_checks": [],
     }  # fmt: skip
+
+
+def demo_frontier() -> dict[str, Any]:
+    """3D frontier data (score, storage, estimated VRAM) with replacement proposals."""
+    from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
+    from offline_model_archive.scan.replace import explanation
+    from offline_model_archive.vram import LABEL, estimate_from_bytes
+
+    def p(mid: str, name: str, score: float, storage: float, weights: float) -> Point3:
+        return Point3(mid, name, score, storage, estimate_from_bytes(int(weights * 1e9)))
+
+    archived = [
+        p("lfm3-1.7b", "LFM3-1.7B", 6, 1.1, 1.1),
+        p("minicpm5-15b-a2.5b", "MiniCPM5-15B-A2.5B", 11, 9.1, 9.1),
+        p("qwen3.8-27b", "Qwen3.8-27B (Q4 + Q8)", 20, 47.6, 18.6),
+        p("qwen3.8-27b-bf16", "Qwen3.8-27B BF16 master", 20, 55.6, 55.6),
+        p("qwen4-35b-a3b", "Qwen4-35B-A3B (Q4 + Q8)", 25, 99.6, 37.1),
+        p("qwen3.8-flash-next", "Qwen3.8-Flash-Next", 28, 90.4, 90.4),
+        p("mimo-v2.6-flash", "MiMo-V2.6-Flash", 27, 168.9, 168.9),
+        p("minimax-m3.1-flash", "MiniMax-M3.1-Flash", 29, 251.1, 251.1),
+        p("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash", 32, 334.8, 334.8),
+        p("amazon-ergo", "Amazon Ergo", 38, 622.0, 622.0),
+    ]
+    candidates = [
+        Point3(
+            "candidate:thinkingmachines/Inkling-2-Mini",
+            "Inkling 2 Mini",
+            20,
+            18.3,
+            21.3,
+            False,
+            "candidate",
+        )
+    ]
+    refs = [Point3("ref:" + n, n, s, g, estimate_from_bytes(int(g * 1e9)), False, "reference")
+            for n, s, g, a in DEMO_PERF if not a]  # fmt: skip
+    shell = {q.id for q in pareto(archived)}
+    proposals = []
+    for a in archived:
+        doms = [b for b in archived + candidates if b.id != a.id and dominates(b, a)]
+        if doms:
+            b = max(doms, key=lambda d: (d.score, -d.storage_gb))
+            proposals.append({
+                "id": f"{a.id}->{b.id}", "status": "proposed",
+                "remove": {"id": a.id, "name": a.name, "score": a.score, "storage_gb": a.storage_gb, "vram_gb": a.vram_gb},
+                "keep": {"id": b.id, "name": b.name, "score": b.score, "storage_gb": b.storage_gb, "vram_gb": b.vram_gb,
+                         "archived": b.archived},
+                "frees_gb": round(a.storage_gb - (0 if b.archived else b.storage_gb), 1),
+                "download_gb": 0 if b.archived else b.storage_gb,
+                "explanation": explanation(a, b, b.archived, b.storage_gb),
+            })  # fmt: skip
+    points = [{**q.__dict__, "on_shell": q.id in shell, "inside_shell": q.archived and q.id not in shell}
+              for q in [*archived, *candidates, *refs]]  # fmt: skip
+    return {
+        "metric_label": "AA Intelligence Index v5", "vram_label": LABEL, "points": points,
+        "surface": envelope(archived), "proposals": proposals, "storage_limit_gb": 2200,
+        "archive_gb": 1650.2, "unscored": ["Gemma 4 31B", "Muse Glimmer 30B", "Devstral Small 2 24B"],
+    }  # fmt: skip

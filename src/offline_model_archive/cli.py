@@ -120,16 +120,11 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
     out_path = Path(args.output) if args.output else None
     if args.demo:
-        from offline_model_archive.demo import demo_perf
+        from offline_model_archive.demo import demo_frontier
 
-        out = make_plot(
-            None,
-            out_path or Path("perf_vs_size.png"),
-            demo_perf(),
-            "AA Intelligence Index v5 (Dec 2026)",
-        )
+        out = make_plot(None, out_path or Path("frontier.png"), demo_frontier(), args.highlight)
     else:
-        out = make_plot(_load(args), out_path)
+        out = make_plot(_load(args), out_path, highlight=args.highlight)
     print(out)
     return 0
 
@@ -219,6 +214,52 @@ def cmd_ignore(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replacements(args: argparse.Namespace) -> int:
+    from offline_model_archive.scan import replace
+
+    cfg = _load(args)
+    picture = replace.compute(cfg)
+    limit = picture["storage_limit_gb"]
+    print(
+        f"archive {picture['archive_gb']:g} GB"
+        + (f" of a {limit:g} GB limit" if limit else " (no storage limit set)")
+    )
+    if not picture["proposals"]:
+        print("no replacements: every scored model sits on the frontier surface")
+    for p in picture["proposals"]:
+        print(f"\n[{p['status']}] {p['id']}\n  {p['explanation']}")
+    if picture["unscored"]:
+        print(f"\nnot judged (no score yet): {', '.join(picture['unscored'])}")
+    return 0
+
+
+def cmd_decide(args: argparse.Namespace) -> int:
+    from offline_model_archive.scan import replace
+
+    cfg = _load(args)
+    try:
+        if args.command == "approve":
+            if not args.yes:
+                p = replace.find(cfg, args.proposal)
+                answer = input(
+                    f"{p['explanation']}\nApprove? This will delete {p['remove']['name']} later. [y/N] "
+                )
+                if answer.strip().lower() not in ("y", "yes"):
+                    print("not approved")
+                    return 1
+            p = replace.approve(cfg, args.proposal)
+        else:
+            p = replace.reject(cfg, args.proposal)
+    except KeyError:
+        print(f"no proposal {args.proposal!r} (see `oma replacements`)", file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    print(f"{p['id']}: {p['status']}")
+    return 0
+
+
 def cmd_service(args: argparse.Namespace) -> int:
     from offline_model_archive import service
     from offline_model_archive.config import find_config
@@ -296,9 +337,14 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("ids", nargs="*", metavar="model-id")
         s.set_defaults(func=cmd_control)
 
-    s = sub.add_parser("plot", help="write the score-vs-size chart (needs the [plot] extra)")
+    s = sub.add_parser(
+        "plot", help="write the 3D frontier chart: score x storage x VRAM (needs the [plot] extra)"
+    )
     s.add_argument("-o", "--output", help="PNG path (default: <root>/_manager/perf_vs_size.png)")
     s.add_argument("--demo", action="store_true", help="plot the built-in example data")
+    s.add_argument(
+        "--highlight", help="replacement proposal id to highlight (see `oma replacements`)"
+    )
     s.set_defaults(func=cmd_plot)
 
     s = sub.add_parser("verify", help="re-check SHA256SUMS of completed models (works offline)")
@@ -323,6 +369,21 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=help_)
         s.add_argument("keys", nargs="+", metavar="candidate")
         s.set_defaults(func=cmd_ignore)
+
+    s = sub.add_parser(
+        "replacements", help="models inside the frontier surface and what would replace them"
+    )
+    s.set_defaults(func=cmd_replacements)
+    s = sub.add_parser(
+        "approve",
+        help="approve a replacement (the old model is deleted after the new one verifies)",
+    )
+    s.add_argument("proposal")
+    s.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
+    s.set_defaults(func=cmd_decide)
+    s = sub.add_parser("reject", help="keep the model; don't propose this replacement again")
+    s.add_argument("proposal")
+    s.set_defaults(func=cmd_decide)
 
     s = sub.add_parser("service", help="manage systemd user services (Linux)")
     s.add_argument("action", choices=["install", "uninstall", "status"])

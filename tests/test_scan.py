@@ -237,7 +237,10 @@ def test_scan_adds_only_frontier_models_with_provenance(tmp_path: Path) -> None:
     )
     decisions = {c["name"]: (c["decision"], c["reason"]) for c in report["candidates"]}
     assert decisions["Better Model"][0] == "added"
-    assert decisions["Worse Model"] == ("skip", "dominated by archived archived (20 at 18.0 GB)")
+    assert decisions["Worse Model"] == (
+        "skip",
+        "dominated by archived archived (20, 18.0 GB, ~20.9 GB VRAM)",
+    )
     assert "Closed Model" not in decisions and "Archived Model" not in decisions
     disc = load_discovered(cfg)["models"]
     assert [d["repo"] for d in disc] == ["unsloth/better-GGUF"]
@@ -286,7 +289,7 @@ def test_scan_budgets_turn_adds_into_suggestions(tmp_path: Path) -> None:
         cfg, hub=scan_hub(), fetcher=FakeFetcher({}), catalog=scan_catalog(), free_bytes=10**15
     )
     better = next(c for c in report["candidates"] if c["name"] == "Better Model")
-    assert better["decision"] == "suggest" and "budget" in better["reason"]
+    assert better["decision"] == "suggest" and "storage limit" in better["reason"]
     cfg2 = scan_config(tmp_path / "b")
     low = run_scan(
         cfg2, hub=scan_hub(), fetcher=FakeFetcher({}), catalog=scan_catalog(), free_bytes=40 * GB

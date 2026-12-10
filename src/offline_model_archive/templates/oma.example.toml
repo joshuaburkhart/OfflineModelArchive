@@ -13,6 +13,9 @@ score_label = "AA Intelligence Index v5 (Dec 2026)"
 root = "/path/to/archive"
 # Pause all downloads when the drive has less than this much free space.
 min_free_gb = 500
+# Space you allocate to the archive. At this size the queue pauses until you approve
+# replacements (models inside the frontier shell) or raise the limit. Remove to disable.
+# storage_limit_gb = 2200
 # Files downloaded in parallel. More rarely helps: the bottleneck is usually your connection.
 file_workers = 4
 # Restart a connection that moves less than ~50 KB/s for this many seconds.
