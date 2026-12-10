@@ -22,6 +22,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -145,7 +146,9 @@ def resolve_wheels(
         for item in report.get("install", []):
             info = item.get("download_info") or {}
             url = info.get("url", "")
-            name = url.rsplit("/", 1)[-1].split("#")[0].split("?")[0]
+            # Index URLs percent-encode local versions (torch-2.1%2Bcpu); pip needs the real
+            # file name (torch-2.1+cpu) to install from a local folder.
+            name = unquote(url.rsplit("/", 1)[-1].split("#")[0].split("?")[0])
             sha = ((info.get("archive_info") or {}).get("hashes") or {}).get("sha256")
             if not name.endswith(".whl") or name in wheels:
                 continue
