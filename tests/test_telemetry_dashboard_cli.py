@@ -40,12 +40,20 @@ def test_read_net_counters_skips_virtual(tmp_path: Path) -> None:
 
 
 def test_rate_handles_resets() -> None:
-    r = Rate()
+    r = Rate(window=1.0)
     assert r.update(0, 100) is None
     assert r.update(2, 300) == 100
     assert r.update(3, 50) is None  # counter reset (manager restarted)
     assert r.update(4, 150) == 100
     assert r.update(5, None) is None
+
+
+def test_rate_smooths_bursts_over_window() -> None:
+    r = Rate(window=2.0)
+    r.update(0, 0)
+    r.update(1, 0)  # nothing arrived this second...
+    assert r.update(2, 4_000) == 2_000  # ...then a burst: reported as the 2 s average
+    assert r.update(3, 6_000) == 3_000  # window slides forward: (6000 - 0) / (3 - 1)
 
 
 def test_telemetry_samples(tmp_path: Path) -> None:

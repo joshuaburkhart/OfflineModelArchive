@@ -43,19 +43,30 @@ def read_net_counters(path: Path = PROC_NET_DEV) -> tuple[int, int] | None:
 
 
 class Rate:
-    """Turn a cumulative counter into a per-second rate; tolerate counter resets."""
+    """Turn a cumulative counter into a per-second rate over a short window.
 
-    def __init__(self) -> None:
-        self.last: tuple[float, int] | None = None
+    Averaging over ``window`` seconds smooths bursty arrivals (TCP delivers in bursts) so lines
+    sampled from different counters are comparable. Counter resets restart the window.
+    """
+
+    def __init__(self, window: float = 2.0) -> None:
+        self.window = window
+        self.points: collections.deque[tuple[float, int]] = collections.deque()
 
     def update(self, t: float, value: int | None) -> float | None:
+        if value is None or (
+            self.points and (t <= self.points[-1][0] or value < self.points[-1][1])
+        ):
+            self.points.clear()
         if value is None:
-            self.last = None
             return None
-        prev, self.last = self.last, (t, value)
-        if prev is None or t <= prev[0] or value < prev[1]:
+        self.points.append((t, value))
+        while len(self.points) > 2 and t - self.points[1][0] >= self.window:
+            self.points.popleft()
+        if len(self.points) < 2:
             return None
-        return (value - prev[1]) / (t - prev[0])
+        t0, v0 = self.points[0]
+        return (value - v0) / (t - t0)
 
 
 class Telemetry:
