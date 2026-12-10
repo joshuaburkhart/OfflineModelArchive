@@ -52,6 +52,7 @@ class ManifestModel:
     arch: str | None = None  # GGUF architecture (models)
     provides: list[str] = field(default_factory=list)  # architectures a runtime can run
     requires: list[str] = field(default_factory=list)  # runtime ids this model needs
+    vram_gb: float | None = None  # config override of the VRAM estimate
     files: list[FileEntry] = field(default_factory=list)
 
     @property
@@ -142,6 +143,7 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
         provenance=dict(spec.provenance or {}),
         kind=spec.kind,
         source=spec.source,
+        vram_gb=spec.vram_gb,
     )
     if spec.source != "huggingface":
         return resolve_runtime(spec, entry)

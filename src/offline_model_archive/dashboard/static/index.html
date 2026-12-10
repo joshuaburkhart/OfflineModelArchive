@@ -76,16 +76,41 @@
     </div>
   </section>
 
+    <section class="card" id="frontier-card" aria-label="Frontier">
+      <div class="card-head">
+        <div>
+          <h2 class="title">Frontier: score × storage × VRAM</h2>
+          <div class="sub"><span id="scorelabel">Score</span> · the translucent surface is the best score reachable within each storage and VRAM budget</div>
+        </div>
+        <div class="controls">
+          <fieldset class="seg" id="view3d">
+            <legend class="vh">View</legend>
+            <input type="radio" name="view3d" id="v-3d" value="3d"><label for="v-3d">3D</label>
+            <input type="radio" name="view3d" id="v-storage" value="storage"><label for="v-storage">Storage × Score</label>
+            <input type="radio" name="view3d" id="v-vram" value="vram"><label for="v-vram">VRAM × Score</label>
+            <input type="radio" name="view3d" id="v-top" value="top"><label for="v-top">Top</label>
+          </fieldset>
+        </div>
+      </div>
+      <div class="legend"><span style="--c:var(--series-1)">On the surface</span><span class="hollow">Inside the shell</span><span class="diamond" style="--c:var(--series-2)">Candidate</span><span style="--c:var(--muted)">Reference</span></div>
+      <div class="chartbox tall"><canvas id="f3d" tabindex="0" role="img" aria-label="3D chart of score against storage and estimated VRAM; use the table view for the same data"></canvas><div class="tip" id="f3tip"></div></div>
+      <div class="sub hint">Drag to rotate · scroll to zoom · arrow keys rotate · <span id="f-unscored"></span></div>
+      <details><summary>Table view</summary><table class="t" id="ptable"></table></details>
+    </section>
+
+  <section class="card" id="repl-card" aria-label="Replacements">
+    <div class="card-head">
+      <div>
+        <h2 class="title">Replacements</h2>
+        <div class="sub" id="repl-sub">No models sit inside the frontier.</div>
+      </div>
+    </div>
+    <div id="repl-list"></div>
+  </section>
+
   <section class="grid main">
     <div class="card" id="queue" aria-label="Download queue"></div>
     <div>
-      <div class="card">
-        <h2 class="title">Score vs. download size</h2>
-        <div class="sub"><span id="scorelabel">Score</span> · log-scale size · dashed lines = equal points per 100 GB</div>
-        <div class="legend"><span style="--c:var(--series-1)">In archive</span><span style="--c:var(--muted)">Reference only</span></div>
-        <div id="chart"></div>
-        <details><summary>Table view</summary><table class="t" id="ptable"></table></details>
-      </div>
       <div class="card">
         <h2 class="title">Recent events</h2>
         <pre id="events" tabindex="0"></pre>
@@ -115,8 +140,17 @@
       <a href="https://ollama.com/library" rel="noreferrer">Ollama</a></p>
   </section>
   <div class="tip" id="tip"></div>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 class="title" id="confirm-title">Approve replacement?</h2>
+      <p id="confirm-text"></p>
+      <p class="sub" id="confirm-note"></p>
+      <div class="dialog-buttons"><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary" id="confirm-ok">Approve</button></div>
+    </form>
+  </dialog>
 </div>
 <!--INITIAL_DATA-->
+<script src="frontier3d.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

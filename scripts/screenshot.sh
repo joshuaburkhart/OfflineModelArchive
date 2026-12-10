@@ -48,5 +48,6 @@ top = max(0, bottom - 420)
 mpimg.imsave(f"{out}/scan.png", img[top:bottom])
 PY
 rm -f "$out/full.png"
-oma plot --demo -o "$out/perf_vs_size.png" >/dev/null
-echo "wrote $out/dashboard.png $out/dashboard-dark.png $out/scan.png $out/perf_vs_size.png"
+oma plot --demo -o "$out/frontier.png" --highlight "mimo-v2.6-flash->qwen3.8-flash-next" >/dev/null
+rm -f "$out/perf_vs_size.png"
+echo "wrote $out/dashboard.png $out/dashboard-dark.png $out/scan.png $out/frontier.png"

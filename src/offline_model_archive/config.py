@@ -74,6 +74,7 @@ class ModelSpec:
     python: str = "3.10"  # pypi: target Python version
     index_urls: tuple[str, ...] = ()  # pypi: extra package indexes
     requires: tuple[str, ...] = ()  # override automatic runtime requirements
+    vram_gb: float | None = None  # override the VRAM estimate
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ class ArchiveSettings:
     backoff_seconds: tuple[int, ...] = (60, 120, 300, 900, 1800)
     mirrors: tuple[str, ...] = KNOWN_MIRRORS
     docs: tuple[str, ...] = DEFAULT_DOCS
+    storage_limit_gb: float | None = None  # pause the queue when the archive reaches this size
 
 
 RUNTIME_TIER = "runtimes"
@@ -219,6 +221,7 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
             ),
             mirrors=mirrors,
             docs=_strs(arch.get("docs", list(DEFAULT_DOCS)), "archive.docs"),
+            storage_limit_gb=_num(arch.get("storage_limit_gb"), "archive.storage_limit_gb"),
         )
     except (TypeError, ValueError) as e:
         raise ConfigError(f"[archive]: {e}") from e
@@ -301,6 +304,7 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
                 python=str(raw.get("python", "3.10")),
                 index_urls=_strs(raw.get("index_urls"), f"{where}.index_urls"),
                 requires=_strs(raw.get("requires"), f"{where}.requires"),
+                vram_gb=_num(raw.get("vram_gb"), f"{where}.vram_gb"),
             )
         )
     if not models:

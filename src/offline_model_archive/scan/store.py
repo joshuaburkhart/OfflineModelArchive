@@ -27,6 +27,7 @@ def load_discovered(cfg: Config) -> dict[str, Any]:
     data: dict[str, Any] = read_json(discovered_path(cfg), {})
     data.setdefault("models", [])
     data.setdefault("ignored", [])
+    data.setdefault("retired", [])
     return data
 
 
@@ -56,10 +57,12 @@ def spec_from_discovered(d: dict[str, Any], cfg: Config) -> ModelSpec:
 
 def effective_models(cfg: Config) -> list[ModelSpec]:
     """The config's models followed by models the scanner added (config wins on id clashes)."""
+    disc = load_discovered(cfg)
+    retired = set(disc["retired"])  # replaced by approval; overrides the config without editing it
     ids = {m.id for m in cfg.models}
     extra = [
         spec_from_discovered(d, cfg)
-        for d in load_discovered(cfg)["models"]
-        if d.get("id") not in ids
+        for d in disc["models"]
+        if d.get("id") not in ids and d.get("id") not in retired
     ]
-    return [*cfg.models, *extra]
+    return [m for m in [*cfg.models, *extra] if m.id not in retired]

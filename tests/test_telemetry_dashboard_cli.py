@@ -163,7 +163,7 @@ def test_cli_init_and_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert main(["-c", str(tmp_path / "missing.toml"), "status"]) == 2
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert "oma 0.4.0" in capsys.readouterr().out
+    assert "oma 0.5.0" in capsys.readouterr().out
 
 
 def test_archive_rate_is_steady_when_state_updates_slower_than_sampling(tmp_path: Path) -> None:

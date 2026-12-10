@@ -34,10 +34,11 @@ from offline_model_archive.scan.catalog import (
     build_catalog,
     normalize,
 )
-from offline_model_archive.scan.frontier import Point, dominated_by, frontier
+from offline_model_archive.scan.frontier import Point, Point3, dominates, frontier
 from offline_model_archive.scan.http import Fetcher
 from offline_model_archive.scan.sizes import HubApi, check_modelscope, check_ollama, find_build
 from offline_model_archive.scan.store import load_discovered, report_path, save_discovered
+from offline_model_archive.vram import estimate_from_bytes, estimate_vram_gb
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +148,22 @@ def run_scan(
     models = load_manifest(cfg.paths.manifest)
     archived = archive_points(cfg, models, cat)
     points = [p for _, p, _ in archived]
+    # The frontier is three-dimensional: score, storage (the whole folder) and estimated VRAM.
+    points3 = [
+        Point3(m.id, m.name, p.score, m.total_bytes / 1e9, v)
+        for m, p, _ in archived
+        if (v := estimate_vram_gb(m)) is not None
+    ]
+
+    def blocker3(c: Point3) -> Point3 | None:
+        """An archived model no worse than ``c`` on all three axes (so ``c`` adds nothing)."""
+        found = [
+            q
+            for q in points3
+            if q.storage_gb <= c.storage_gb and q.vram_gb <= c.vram_gb and q.score >= c.score
+        ]
+        return min(found, key=lambda q: q.storage_gb) if found else None
+
     discovered = load_discovered(cfg)
     ignored = {str(x).lower() for x in discovered.get("ignored", [])}
     taken_ids = {m.id for m in models} | {d["id"] for d in discovered["models"]}
@@ -189,11 +206,12 @@ def run_scan(
                     reason=f"too large (≈{est_gb:.0f} GB at 4-bit > {s.max_model_gb:.0f} GB limit)",
                 )
                 continue
-            blocker = dominated_by(Point(e.name, best.value, est_gb * 0.7), points)
-            if blocker:
+            est = est_gb * 0.7
+            b3 = blocker3(Point3("c", e.name, best.value, est, estimate_from_bytes(int(est * 1e9))))
+            if b3:
                 row.update(
                     decision="skip",
-                    reason=f"dominated by archived {blocker.name} ({blocker.score:g} at {blocker.gb:.0f} GB)",
+                    reason=f"dominated by archived {b3.name} ({b3.score:g}, {b3.storage_gb:.0f} GB, ~{b3.vram_gb:.0f} GB VRAM)",
                 )
                 continue
         if lookups >= s.max_lookups:
@@ -212,11 +230,22 @@ def run_scan(
         row.update(repo=build.repo, revision=build.revision, quant=build.quant, gb=round(gb, 2),
                    pts_per_100gb=round(100 * best.value / gb, 2) if gb else None, checks=build.checks,
                    license=build.license)  # fmt: skip
-        blocker = dominated_by(Point(e.name, best.value, gb), points)
-        if blocker:
+        cand3 = Point3(
+            "candidate:" + e.hf_repo,
+            _display(e.name),
+            best.value,
+            gb,
+            estimate_from_bytes(build.size_bytes),
+        )
+        row.update(vram_gb=cand3.vram_gb,
+                   build={"revision": build.revision, "include": build.include, "exclude": build.exclude,
+                          "extra": build.extra, "size_bytes": build.size_bytes},
+                   pushes_inside=[q.id for q in points3 if dominates(cand3, q)])  # fmt: skip
+        b3 = blocker3(cand3)
+        if b3:
             row.update(
                 decision="skip",
-                reason=f"dominated by archived {blocker.name} ({blocker.score:g} at {blocker.gb:.1f} GB)",
+                reason=f"dominated by archived {b3.name} ({b3.score:g}, {b3.storage_gb:.1f} GB, ~{b3.vram_gb:.1f} GB VRAM)",
             )
             continue
         if gb > s.max_model_gb:
@@ -237,8 +266,12 @@ def run_scan(
                 decision="suggest", reason="gated repo: accept its license on Hugging Face first"
             )
             continue
-        if s.budget_gb is not None and (planned_total + build.size_bytes) / 1e9 > s.budget_gb:
-            row.update(decision="suggest", reason=f"over budget_gb ({s.budget_gb:.0f} GB)")
+        limits = [x for x in (s.budget_gb, cfg.archive.storage_limit_gb) if x is not None]
+        if limits and (planned_total + build.size_bytes) / 1e9 > min(limits):
+            row.update(
+                decision="suggest",
+                reason=f"over the storage limit ({min(limits):.0f} GB); approve replacements to make room",
+            )
             continue
         if free_bytes - remaining - build.size_bytes < cfg.archive.min_free_gb * 1e9:
             row.update(
@@ -269,6 +302,7 @@ def run_scan(
             },
         })  # fmt: skip
         points.append(Point(_display(e.name), best.value, gb))
+        points3.append(cand3)
         planned_total += build.size_bytes
         remaining += build.size_bytes
         added.append(mid)

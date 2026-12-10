@@ -7,7 +7,7 @@ const ICON = { "needs-runtime": "⚙", retrying: "↻", downloading: "↓", veri
 
 /* ---------------- preferences (persisted in localStorage) ---------------- */
 const boot = window.OMA_PREFS || { KEY: "oma.prefs", saved: {}, urlTheme: null };
-const DEFAULTS = { theme: "system", units: "bytes", hideDone: false, windowS: 300, smooth: 1, hidden: [], scanFilter: "key" };
+const DEFAULTS = { theme: "system", units: "bytes", hideDone: false, windowS: 300, smooth: 1, hidden: [], scanFilter: "key", view3d: "3d" };
 const prefs = { ...DEFAULTS, ...boot.saved };
 if (![60, 300, 600].includes(+prefs.windowS)) prefs.windowS = DEFAULTS.windowS;
 prefs.smooth = Math.min(15, Math.max(1, +prefs.smooth || 1));
@@ -122,71 +122,76 @@ function row(m) {
     ${m.error ? `<div class="err${m.status === "retrying" ? " soft" : ""}">${m.status === "retrying" ? "↻" : "✕"} ${esc(m.error)}</div>` : ""}</div>`;
 }
 
-/* ---------------- score vs size scatter (SVG) ---------------- */
-function renderPerf(perf) {
-  if (!perf || !perf.length) { $("#chart").innerHTML = `<div class="sub">No scored models in the config.</div>`; return; }
-  const W = 560, H = 360, L = 44, R = 14, T = 12, B = 36;
-  const gbs = perf.map((d) => d.gb), sc = perf.map((d) => d.score);
-  const x0 = Math.log10(Math.min(...gbs) / 1.6), x1 = Math.log10(Math.max(...gbs) * 1.7);
-  const y0 = Math.max(0, Math.min(...sc) - 6), y1 = Math.max(...sc) + 5;
-  const X = (g) => L + ((Math.log10(g) - x0) / (x1 - x0)) * (W - L - R);
-  const Y = (s) => T + ((y1 - s) / (y1 - y0)) * (H - T - B);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Scatter of model score against download size">`;
-  [1, 3, 10, 30, 100, 300, 1000, 3000].filter((g) => Math.log10(g) > x0 && Math.log10(g) < x1).forEach((g) => {
-    s += `<line x1="${X(g)}" x2="${X(g)}" y1="${T}" y2="${H - B}" stroke="var(--border)"/>` +
-      `<text x="${X(g)}" y="${H - B + 14}" font-size="10" text-anchor="middle" fill="var(--text-secondary)">${g >= 1000 ? g / 1000 + "k" : g}</text>`;
-  });
-  const step = y1 - y0 > 30 ? 10 : 5;
-  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) {
-    s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/>` +
-      `<text x="${L - 6}" y="${Y(v) + 3}" font-size="10" text-anchor="end" fill="var(--text-secondary)">${v}</text>`;
+/* ---------------- 3D frontier + replacements ---------------- */
+let lastFrontier = null, selected = null;
+const gbText = (v) => (v >= 1000 ? (v / 1000).toFixed(2) + " TB" : v.toFixed(1) + " GB");
+function renderFrontier(d) {
+  lastFrontier = d;
+  if (!d) return;
+  if (d.metric_label) $("#scorelabel").textContent = d.metric_label;
+  Frontier3D.setData(d);
+  $("#f-unscored").textContent = d.unscored && d.unscored.length ? `not shown (no score yet): ${d.unscored.length} models` : "";
+  const status = (p) => (p.kind === "candidate" ? "candidate" : p.kind === "reference" ? "reference" : p.on_shell ? "on the surface" : "inside the shell");
+  $("#ptable").innerHTML = `<tr><th>Model</th><th>Score</th><th>Storage</th><th>VRAM (est.)</th><th>Where</th></tr>` +
+    [...d.points].sort((a, b) => b.score - a.score).map((p) =>
+      `<tr><td>${esc(p.name)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
+  renderReplacements(d);
+}
+
+function renderReplacements(d) {
+  const props = d.proposals || [];
+  const open = props.filter((p) => p.status === "proposed");
+  const frees = open.reduce((t, p) => t + p.frees_gb, 0);
+  const limit = d.storage_limit_gb;
+  $("#repl-sub").textContent = (props.length ? `${open.length} proposed${open.length ? ` · approving all would free about ${gbText(Math.max(0, frees))}` : ""}` : "No models sit inside the frontier.") +
+    ` · archive ${gbText(d.archive_gb)}` + (limit ? ` of a ${gbText(limit)} limit` : " (no storage limit set)");
+  $("#repl-list").innerHTML = props.map((p, i) => `
+    <div class="repl${selected === p.id ? " active" : ""}" data-i="${i}" tabindex="0">
+      <div><span class="badge b-${p.status}">${esc(p.status.replace(/-/g, " "))}</span>
+        <p style="margin-top:6px">${esc(p.explanation)}</p>
+        <div class="chips"><span>net space freed ${gbText(p.frees_gb)}</span>${p.download_gb ? `<span>downloads ${gbText(p.download_gb)} first</span>` : "<span>replacement already archived</span>"}
+          <span>VRAM ${p.remove.vram_gb} → ${p.keep.vram_gb} GB</span><span>score ${p.remove.score} → ${p.keep.score}</span></div></div>
+      <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}">Approve</button><button type="button" class="btn" data-act="reject" data-i="${i}">Reject</button>` : ""}
+        <button type="button" class="btn" data-act="show" data-i="${i}" aria-pressed="${selected === p.id}">${selected === p.id ? "Hide" : "Show"} in 3D</button></div>
+    </div>`).join("");
+}
+
+async function decide(p, action) {
+  if (action === "approve") {
+    $("#confirm-text").textContent = p.explanation;
+    $("#confirm-note").textContent = p.download_gb
+      ? `${p.keep.name} (${gbText(p.download_gb)}) is downloaded first. ${p.remove.name} is deleted from the drive only after it verifies.`
+      : `${p.remove.name} will be deleted from the drive. ${p.keep.name} is already archived and verified.`;
+    const dlg = $("#confirm");
+    dlg.showModal();
+    const answer = await new Promise((res) => dlg.addEventListener("close", () => res(dlg.returnValue), { once: true }));
+    if (answer !== "ok") return;
   }
-  [100, 30, 10, 3].forEach((k) => {
-    const pts = [];
-    for (let i = 0; i <= 60; i++) {
-      const g = 10 ** (x0 + ((x1 - x0) * i) / 60), v = (k * g) / 100;
-      if (v >= y0 && v <= y1) pts.push(`${X(g).toFixed(1)},${Y(v).toFixed(1)}`);
-    }
-    if (pts.length > 1) s += `<polyline points="${pts.join(" ")}" fill="none" stroke="var(--muted)" stroke-dasharray="3 3" opacity=".6"/>`;
-    const vl = y0 + 2, gl = (100 * vl) / k;
-    if (Math.log10(gl) > x0 && Math.log10(gl) < x1) s += `<text x="${X(gl) + 4}" y="${Y(vl)}" font-size="9" fill="var(--text-secondary)">${k}/100 GB</text>`;
+  const token = (initial && initial.token) || "";
+  const r = await fetch(`api/replacements/${encodeURIComponent(p.id)}/${action}`, { method: "POST", headers: { "X-OMA-Token": token } });
+  if (!r.ok) { alert(`Could not ${action}: ${await r.text()}`); return; }
+  await pollFrontier();
+}
+
+function bindReplacements() {
+  const list = $("#repl-list");
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b || !lastFrontier) return;
+    const p = lastFrontier.proposals[+b.dataset.i];
+    if (b.dataset.act === "show") { selected = selected === p.id ? null : p.id; Frontier3D.highlight(selected ? p : null); renderReplacements(lastFrontier); return; }
+    decide(p, b.dataset.act);
   });
-  s += `<text x="${(L + W - R) / 2}" y="${H - 4}" font-size="10.5" text-anchor="middle" fill="var(--text-secondary)">Download size (GB, log)</text>`;
-  perf.forEach((d, i) => {
-    s += `<g class="pt" data-i="${i}"><circle cx="${X(d.gb)}" cy="${Y(d.score)}" r="11" fill="transparent"/>` +
-      `<circle cx="${X(d.gb)}" cy="${Y(d.score)}" r="5" fill="${d.archived ? "var(--series-1)" : "var(--muted)"}" stroke="var(--surface-1)" stroke-width="2"/></g>`;
-  });
-  // Selective direct labels for archived models; greedy placement avoids overlaps with other
-  // labels and with points. Labels that cannot be placed are left to the tooltip and table.
-  const boxes = perf.map((d) => [X(d.gb) - 6, Y(d.score) - 6, X(d.gb) + 6, Y(d.score) + 6]);
-  const hit = (b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) ||
-    b[0] < L || b[2] > W - R || b[1] < T || b[3] > H - B;
-  perf.filter((d) => d.archived).sort((a, b) => b.score - a.score).forEach((d) => {
-    const x = X(d.gb), y = Y(d.score), w = d.name.length * 6.1, h = 12;
-    const cands = [[x + 8, y + 4, "start"], [x - 8, y + 4, "end"], [x - w / 2, y - 9, "start"], [x - w / 2, y + 17, "start"],
-      [x + 6, y - 8, "start"], [x - 6, y - 8, "end"], [x + 6, y + 15, "start"], [x - 6, y + 15, "end"]];
-    for (const [tx, ty, anchor] of cands) {
-      const x0b = anchor === "end" ? tx - w : tx, b = [x0b - 1, ty - h + 2, x0b + w + 1, ty + 3];
-      if (!hit(b)) {
-        boxes.push(b);
-        s += `<text x="${tx}" y="${ty}" font-size="10" text-anchor="${anchor}" fill="var(--text-primary)">${esc(d.name)}</text>`;
-        break;
-      }
-    }
-  });
-  $("#chart").innerHTML = s + "</svg>";
-  $("#ptable").innerHTML = "<tr><th>Model</th><th>Score</th><th>GB</th><th>pts/100 GB</th><th>Archived</th></tr>" +
-    [...perf].sort((a, b) => b.pts_per_100gb - a.pts_per_100gb).map((d) =>
-      `<tr><td>${esc(d.name)}</td><td>${d.score}</td><td>${d.gb}</td><td>${d.pts_per_100gb}</td><td>${d.archived ? "yes" : "no"}</td></tr>`).join("");
-  const tip = $("#tip");
-  document.querySelectorAll(".pt").forEach((g) => {
-    g.addEventListener("mousemove", (e) => {
-      const d = perf[g.dataset.i];
-      tip.innerHTML = `<b>${esc(d.name)}</b><br>Score: ${d.score}<br>Download: ${d.gb} GB<br>${d.pts_per_100gb} pts / 100 GB<br>${d.archived ? "In archive" : "Reference only"}`;
-      tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px";
-    });
-    g.addEventListener("mouseleave", () => (tip.style.display = "none"));
-  });
+  const hover = (e) => {
+    const row = e.target.closest(".repl");
+    if (!row || !lastFrontier || selected) return;
+    Frontier3D.highlight(e.type === "mouseout" || e.type === "focusout" ? null : lastFrontier.proposals[+row.dataset.i]);
+  };
+  for (const ev of ["mouseover", "mouseout", "focusin", "focusout"]) list.addEventListener(ev, hover);
+}
+async function pollFrontier() {
+  if (document.hidden) return;
+  try { const r = await fetch("frontier.json"); const d = r.ok ? await r.json() : null; if (d) renderFrontier(d); } catch (e) { /* keep last */ }
 }
 
 /* ---------------- live network chart (canvas, smooth scrolling) ---------------- */
@@ -418,6 +423,10 @@ function bindControls() {
   check("units", prefs.units);
   check("win", String(prefs.windowS));
   check("scanfilter", prefs.scanFilter);
+  check("view3d", prefs.view3d);
+  document.querySelectorAll('input[name="view3d"]').forEach((el) => el.addEventListener("change", () => {
+    prefs.view3d = el.value; savePrefs(); Frontier3D.setView(el.value);
+  }));
   $("#hide-done").checked = !!prefs.hideDone;
   $("#smooth").value = prefs.smooth;
   const smoothLabel = () => ($("#smooth-out").textContent = prefs.smooth > 1 ? `${prefs.smooth} s` : "off");
@@ -476,7 +485,10 @@ bindControls();
 buildLegend();
 const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent || "{}");
 renderState(initial.state);
-renderPerf(initial.perf);
+Frontier3D.attach($("#f3d"), $("#f3tip"));
+Frontier3D.setView(prefs.view3d);
+bindReplacements();
+renderFrontier(initial.frontier);
 renderScan(initial.scan);
 mergeTelemetry(initial.telemetry);
 if (initial.events) $("#events").textContent = initial.events.join("\n").replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  ");
@@ -486,4 +498,4 @@ setTimeout(() => $(".viz-root").classList.add("ready"), 50); // enable transitio
 setInterval(poll, 2000);
 setInterval(pollNet, 1000);
 setInterval(pollScan, 60000);
-fetch("perf.json").then((r) => r.json()).then(renderPerf).catch(() => {});
+setInterval(pollFrontier, 30000);

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import http.server
 import json
+import secrets
 import socketserver
 from importlib import resources
 from typing import Any, Protocol
+from urllib.parse import unquote
 
 from offline_model_archive.config import Config
 from offline_model_archive.events import EventLog, read_json
@@ -21,6 +23,7 @@ from offline_model_archive.telemetry import Telemetry
 STATIC = {
     "/app.js": "application/javascript",
     "/prefs.js": "application/javascript",
+    "/frontier3d.js": "application/javascript",
     "/style.css": "text/css",
 }
 
@@ -49,6 +52,10 @@ class DataProvider(Protocol):
 
     def scan(self) -> dict[str, Any] | None: ...
 
+    def frontier(self) -> dict[str, Any] | None: ...
+
+    def decide(self, proposal_id: str, action: str) -> dict[str, Any]: ...
+
 
 class LiveProvider:
     def __init__(self, cfg: Config, telemetry: Telemetry | None = None) -> None:
@@ -67,6 +74,20 @@ class LiveProvider:
 
     def events(self) -> list[str]:
         return list(reversed(EventLog(self.cfg.paths.events).tail(40)))
+
+    def frontier(self) -> dict[str, Any] | None:
+        from offline_model_archive.scan import replace
+
+        if not self.cfg.paths.available():
+            return None
+        return replace.compute(self.cfg)
+
+    def decide(self, proposal_id: str, action: str) -> dict[str, Any]:
+        from offline_model_archive.scan import replace
+
+        if action == "approve":
+            return replace.approve(self.cfg, proposal_id)
+        return replace.reject(self.cfg, proposal_id)
 
     def scan(self) -> dict[str, Any] | None:
         from offline_model_archive.scan.store import report_path
@@ -103,6 +124,27 @@ class DemoProvider:
 
         return demo_scan()
 
+    def __init__(self) -> None:
+        from offline_model_archive.demo import demo_frontier
+
+        self._frontier = demo_frontier()
+
+    def frontier(self) -> dict[str, Any] | None:
+        return self._frontier
+
+    def decide(self, proposal_id: str, action: str) -> dict[str, Any]:
+        for p in self._frontier["proposals"]:
+            if p["id"] == proposal_id:
+                if p["status"] != "proposed":
+                    raise ValueError(f"proposal is already {p['status']}")
+                p["status"] = (
+                    "downloading-replacement"
+                    if action == "approve" and not p["keep"]["archived"]
+                    else ("approved" if action == "approve" else "rejected")
+                )
+                return p
+        raise KeyError(proposal_id)
+
 
 def _static(name: str) -> bytes:
     return (
@@ -110,8 +152,10 @@ def _static(name: str) -> bytes:
     )
 
 
-def render_index(provider: DataProvider) -> bytes:
+def render_index(provider: DataProvider, token: str = "") -> bytes:
     initial = {
+        "token": token,
+        "frontier": provider.frontier(),
         "state": provider.state(),
         "perf": provider.perf(),
         "telemetry": provider.telemetry(),
@@ -126,7 +170,22 @@ def render_index(provider: DataProvider) -> bytes:
     ).encode()
 
 
-def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHandler]:
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+def _is_local(value: str | None) -> bool:
+    """True for a Host/Origin value that points at this machine."""
+    if not value:
+        return False
+    host = value.split("://", 1)[-1].rsplit(":", 1)[0] if value.count(":") < 3 else value
+    return host in LOCAL_HOSTS
+
+
+def make_handler(
+    provider: DataProvider, token: str | None = None
+) -> type[http.server.BaseHTTPRequestHandler]:
+    secret: str = token or secrets.token_urlsafe(24)
+
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "oma-dashboard"
 
@@ -150,7 +209,7 @@ def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHand
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                return self.send(render_index(provider), "text/html; charset=utf-8")
+                return self.send(render_index(provider, secret), "text/html; charset=utf-8")
             if path in STATIC:
                 return self.send(_static(path[1:]), STATIC[path] + "; charset=utf-8")
             if path == "/state.json":
@@ -162,11 +221,37 @@ def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHand
                 return self.send_json(provider.perf())
             if path == "/telemetry.json":
                 return self.send_json(provider.telemetry())
+            if path == "/frontier.json":
+                return self.send_json(provider.frontier())
             if path == "/scan.json":
                 return self.send_json(provider.scan())
             if path == "/events":
                 return self.send("\n".join(provider.events()), "text/plain; charset=utf-8")
             return self.send("not found", "text/plain", 404)
+
+        def do_POST(self) -> None:
+            """Approve or reject a replacement: local origin + per-start token required."""
+            parts = [unquote(x) for x in self.path.split("?", 1)[0].strip("/").split("/")]
+            if (
+                len(parts) != 4
+                or parts[:2] != ["api", "replacements"]
+                or parts[3] not in ("approve", "reject")
+            ):
+                return self.send("not found", "text/plain", 404)
+            origin = self.headers.get("Origin")
+            if (
+                not _is_local(self.headers.get("Host"))
+                or (origin is not None and not _is_local(origin))
+                or not secrets.compare_digest(self.headers.get("X-OMA-Token", ""), secret)
+            ):
+                return self.send("forbidden", "text/plain", 403)
+            try:
+                result = provider.decide(parts[2], parts[3])
+            except KeyError:
+                return self.send("no such proposal", "text/plain", 404)
+            except ValueError as e:
+                return self.send(str(e), "text/plain", 409)
+            return self.send_json(result)
 
     return Handler
 

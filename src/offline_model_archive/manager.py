@@ -18,6 +18,7 @@ from offline_model_archive.config import Config
 from offline_model_archive.downloader import CHUNK, Job, on_disk
 from offline_model_archive.events import EventLog, human, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
+from offline_model_archive.scan.replace import apply_approved, replacement_targets
 from offline_model_archive.sources import DirectSource, Source, build_sources
 
 log = logging.getLogger(__name__)
@@ -190,6 +191,7 @@ class Manager:
             collections.defaultdict(lambda: collections.deque(maxlen=60))
         )
         self.guard: str | None = None
+        self.archive_bytes = 0  # bytes on disk for all queued items (updated with the state)
         self.stop = threading.Event()
         self.started = time.time()
 
@@ -256,6 +258,10 @@ class Manager:
         free = self.free_bytes()
         if free < self.a.min_free_gb * 1e9:
             return f"low disk: {human(free)} free"
+        limit = self.a.storage_limit_gb
+        if limit is not None and self.archive_bytes >= limit * 1e9:
+            return (f"storage limit reached ({human(self.archive_bytes)} of {limit:g} GB): "
+                    "approve replacements or raise storage_limit_gb")  # fmt: skip
         return None
 
     def reap(self) -> None:
@@ -329,7 +335,18 @@ class Manager:
                     self.fails[key] += 1
                     self.next_try[key] = now + self.a.backoff_seconds[0]
 
-    def schedule(self, c: dict[str, Any], paused: set[str], skipped: set[str]) -> None:
+    def apply_replacements(self) -> None:
+        if not (self.paths.state_dir / "replacements.json").exists():
+            return
+        removed = apply_approved(self.cfg, self.models)
+        if removed:
+            self.models = [m for m in self.models if m.id not in removed]
+            for key in [k for k in self.jobs if k[0] in removed]:
+                self.jobs[key].cancel.set()
+
+    def schedule(
+        self, c: dict[str, Any], paused: set[str], skipped: set[str], only: set[str] | None = None
+    ) -> None:
         now = time.time()
         slots = self.a.file_workers - len(self.jobs)
         order = self.ordered(c)
@@ -337,7 +354,12 @@ class Manager:
         for m in order:
             mid = m.id
             if (
-                mid in paused
+                (
+                    only is not None
+                    and mid not in only
+                    and not any(mid in x.requires for x in self.models if x.id in only)
+                )
+                or mid in paused
                 or mid in skipped
                 or m.status in ("needs-review", "needs-runtime")
                 or self.status.get(mid) in ("blocked", "error", "done")
@@ -436,9 +458,12 @@ class Manager:
             )
             self.guard = guard
         self.reap()
+        self.apply_replacements()
         self.watchdog(c, paused_all, paused, skipped)
-        if not (paused_all or guard):
-            self.schedule(c, paused, skipped)
+        if not paused_all and (not guard or guard.startswith("storage limit")):
+            # At the storage limit only approved replacement downloads may proceed.
+            only = replacement_targets(self.cfg) if guard else None
+            self.schedule(c, paused, skipped, only=only)
         self.write_state(paused_all, paused, skipped)
 
     # ---------- state ----------
@@ -536,6 +561,7 @@ class Manager:
             )
         done = sum(m["done_bytes"] for m in models)
         total = sum(m["total_bytes"] for m in models)
+        self.archive_bytes = done
         state = {
             "updated": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "updated_epoch": now,

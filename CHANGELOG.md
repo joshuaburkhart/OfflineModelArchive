@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-10)
+
+- 3D frontier (score × storage × estimated VRAM): a translucent staircase surface on the dashboard
+  (orbit, zoom, 2D presets, table view) and in `oma plot`
+- VRAM estimate per model (smallest quant + projector, ×1.08 + 1.5 GB), overridable with `vram_gb`
+- Scan judges candidates in 3D and reports which archived models they would push inside the shell
+- Replacement proposals with plain-language explanations, highlighted in 3D; approval required
+  (dashboard with a token-protected local endpoint, or `oma approve`/`reject`); the old model is
+  deleted only after its replacement is verified; removals logged in `removed.json`
+- `storage_limit_gb`: the queue pauses at the limit (approved replacements still proceed)
+
 ## 0.4.0 (2026-12-10)
 
 - Runtime components in the queue: GitHub-release runtimes (llama.cpp builds + source, verified
