@@ -83,6 +83,7 @@ def test_wheels_resolved_per_platform_and_deduplicated() -> None:
     def run(args: Any) -> str:
         plat = args[args.index("--platform") + 1].split("_")[0]
         items = [{"download_info": {"url": f"https://files/numpy-2-{plat}.whl", "archive_info": {"hashes": {"sha256": plat * 3}}}},
+                 {"download_info": {"url": "https://download.pytorch.org/whl/cpu/torch-2.1%2Bcpu-cp310-none-any.whl", "archive_info": {"hashes": {"sha256": "t"}}}},
                  {"download_info": {"url": "https://files/pure-1-py3-none-any.whl", "archive_info": {"hashes": {"sha256": "p"}}}}]  # fmt: skip
         return json.dumps({"install": items})
 
@@ -91,8 +92,11 @@ def test_wheels_resolved_per_platform_and_deduplicated() -> None:
         "numpy-2-linux.whl",
         "numpy-2-mac.whl",
         "pure-1-py3-none-any.whl",
+        "torch-2.1+cpu-cp310-none-any.whl",  # decoded, so pip can install it from the folder
     ]
-    assert all(w["size"] == 100 and w["url"].startswith("https://files/") for w in wheels)
+    torch = wheels[-1]
+    assert torch["url"].endswith("torch-2.1%2Bcpu-cp310-none-any.whl")  # the URL stays encoded
+    assert all(w["size"] == 100 for w in wheels)
 
 
 def _model(
