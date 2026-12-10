@@ -224,6 +224,11 @@ def run_scan(
                 decision="skip", reason=f"{gb:.0f} GB exceeds max_model_gb ({s.max_model_gb:.0f})"
             )
             continue
+        runtime = next((m for m in models if m.kind == "runtime" and m.provides), None)
+        if build.arch and runtime and build.arch not in runtime.provides:
+            row.update(decision="suggest", arch=build.arch,
+                       reason=f"architecture '{build.arch}' needs a newer llama.cpp than {runtime.revision}")  # fmt: skip
+            continue
         if s.licenses and (build.license or "").lower() not in s.licenses:
             row.update(decision="suggest", reason=f"license {build.license!r} not in scan.licenses")
             continue

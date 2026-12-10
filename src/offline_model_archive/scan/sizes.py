@@ -46,6 +46,7 @@ class Build:
     files: int = 0
     license: str | None = None
     gated: bool = False
+    arch: str | None = None  # GGUF architecture reported by Hugging Face
     checks: list[dict[str, Any]] = field(default_factory=list)  # corroborating size sources
 
     @property
@@ -109,6 +110,14 @@ def _card_license(info: Any) -> str | None:
     return (card.get("license") if hasattr(card, "get") else None) or None
 
 
+def _gguf_arch(info: Any) -> str | None:
+    gguf = getattr(info, "gguf", None)
+    arch = (
+        gguf.get("architecture") if isinstance(gguf, dict) else getattr(gguf, "architecture", None)
+    )
+    return str(arch) if arch else None
+
+
 def build_from_repo(hub: HubApi, repo: str, preferences: Sequence[str]) -> Build | None:
     info = hub.model_info(repo)
     tree = [
@@ -133,6 +142,7 @@ def build_from_repo(hub: HubApi, repo: str, preferences: Sequence[str]) -> Build
         files=len(files) + (1 if proj else 0),
         license=_card_license(info),
         gated=bool(getattr(info, "gated", False)),
+        arch=_gguf_arch(info),
     )
     # Do not let a broader tag (e.g. Q4_K) also catch UD-/other variants sharing the substring.
     others = [t for t in groups if t != tag and tag in t]

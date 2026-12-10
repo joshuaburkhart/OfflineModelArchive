@@ -97,6 +97,17 @@ def demo_state(now: float | None = None) -> dict[str, Any]:
                 "weights": ["huggingface", "modelscope"],
             },
         )
+    for m in models:
+        m.update(kind="model", requires=["llama.cpp-b13146"], arch="qwen35", needed_by=[])
+    models.insert(0, {
+        "id": "llama.cpp-b13146", "name": "llama.cpp b13146 (Linux, macOS, Windows builds + source)",
+        "tier": "runtimes", "tier_label": "Runtimes · software needed to run the models", "min_hw": "any",
+        "score": None, "repo": "ggml-org/llama.cpp", "license": "MIT", "status": "done",
+        "done_bytes": int(1.56 * GB), "total_bytes": int(1.56 * GB), "files_done": 13, "files_total": 13,
+        "speed_bps": 0.0, "eta_s": None, "active_files": [], "error": None, "origin": "config", "upstream": None,
+        "kind": "runtime", "requires": [], "arch": None, "needed_by": [m["id"] for m in models],
+        "provenance": {"size": {"source": "GitHub releases API", "bytes": int(1.56 * GB)}, "weights": ["github"]},
+    })  # fmt: skip
     models.insert(1, {
         "id": "lfm3-1.7b", "name": "LFM3-1.7B (Q8_0)", "tier": "t0-edge", "tier_label": DEMO_MODELS[0][3],
         "min_hw": "≈2 GB RAM/VRAM", "score": 6, "repo": "unsloth/LFM3-1.7B-GGUF", "license": "other",

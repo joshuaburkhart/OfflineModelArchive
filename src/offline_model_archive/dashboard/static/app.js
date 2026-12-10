@@ -2,7 +2,7 @@
 /* Offline model archive dashboard. No build step, no dependencies. */
 
 const $ = (s) => document.querySelector(s);
-const ICON = { retrying: "↻", downloading: "↓", verifying: "✓?", done: "✓", paused: "❚❚", queued: "…", planned: "○",
+const ICON = { "needs-runtime": "⚙", retrying: "↻", downloading: "↓", verifying: "✓?", done: "✓", paused: "❚❚", queued: "…", planned: "○",
   error: "✕", blocked: "⊘", skipped: "–", "needs-review": "?" };
 
 /* ---------------- preferences (persisted in localStorage) ---------------- */
@@ -109,9 +109,12 @@ function row(m) {
     pv.weights ? `Download sources: ${pv.weights.join(", ")}` : "",
     m.origin === "scan" ? "Added automatically by the new-model scan" : ""].filter(Boolean).join("\n");
   const origin = m.origin === "scan" ? ` · <span class="origin">added by scan</span>` : "";
+  const runtime = m.kind === "runtime"
+    ? ` · needed by ${(m.needed_by || []).length} model${(m.needed_by || []).length === 1 ? "" : "s"}`
+    : (m.requires || []).length ? ` · runs on ${esc(m.requires.join(", "))}${m.arch ? " (" + esc(m.arch) + ")" : ""}` : "";
   return `<div class="row"><span class="badge b-${m.status}"><i aria-hidden="true">${ICON[m.status] || ""}</i>${m.status}</span>
     <div><div class="name" title="${esc(tip)}">${esc(m.name)}</div>
-      <div class="meta">${esc(m.min_hw)}${m.score != null ? " · score " + m.score : ""}${origin}${act}</div></div>
+      <div class="meta">${esc(m.min_hw)}${m.score != null ? " · score " + m.score : ""}${origin}${runtime}${act}</div></div>
     <div><div class="bar ${m.status}"><span style="width:${p}%"></span></div>
       <div class="meta">${p.toFixed(1)}% · ${m.files_done}/${m.files_total} files</div></div>
     <div class="num">${bytes(m.done_bytes)} <span class="dim">/ ${bytes(m.total_bytes)}</span></div>

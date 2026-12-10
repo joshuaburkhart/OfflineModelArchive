@@ -18,7 +18,7 @@ from offline_model_archive.config import Config
 from offline_model_archive.downloader import CHUNK, Job, on_disk
 from offline_model_archive.events import EventLog, human, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
-from offline_model_archive.sources import Source, build_sources
+from offline_model_archive.sources import DirectSource, Source, build_sources
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +107,20 @@ def finalize_model(cfg: Config, m: ManifestModel) -> None:
             sha = h.hexdigest()
         lines.append(f"{sha}  {f.path}")
     (d / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+    if m.kind == "runtime":
+        from offline_model_archive.runtimes import runtime_readme
+
+        page = (m.provenance.get("size") or {}).get("url", "")
+        reqs = list(m.provenance.get("requirements") or [])
+        body = [f"# {m.name}", "", f"- Source: {page or m.source} ({m.revision})",
+                f"- License: {m.license}", "", "Verify offline: `sha256sum -c SHA256SUMS`", "",
+                *runtime_readme(m.name, m.source, [f.path for f in m.files], m.revision, reqs)]  # fmt: skip
+        if reqs:
+            (d / "requirements.txt").write_text("\n".join(reqs) + "\n")
+        (d / "RUN.md").write_text("\n".join(body) + "\n")
+        (d / "PROVENANCE.md").write_text(provenance_markdown(m))
+        write_json_atomic(d / "manifest-entry.json", m.to_dict())
+        return
     score = m.score if m.score is not None else "not scored"
     run = [
         f"# {m.name}",
@@ -124,7 +138,12 @@ def finalize_model(cfg: Config, m: ManifestModel) -> None:
     cmds = run_commands(m)
     if cmds:
         run += [f"```\n{c}\n```" for c in cmds]
-        run.append("\nIf llama.cpp rejects the architecture, use the build named in README.md.")
+        if m.requires:
+            run.append(
+                f"\nRuntime: `../../../runtimes/{m.requires[0]}/` (see its RUN.md for the build per machine)."
+            )
+        if m.arch:
+            run.append(f"GGUF architecture: `{m.arch}`.")
     else:
         run.append(
             "Safetensors checkpoint: serve with vLLM/SGLang (`vllm serve .`), or convert with "
@@ -183,6 +202,8 @@ class Manager:
 
     def pick_source(self, m: ManifestModel, key: tuple[str, str]) -> Source:
         """Hugging Face first; after a failure alternate with mirrors that carry the model."""
+        if m.source != "huggingface":
+            return DirectSource(m.source)
         mirrors = [
             s
             for n, s in self.sources.items()
@@ -210,10 +231,23 @@ class Manager:
         return c
 
     def ordered(self, c: dict[str, Any]) -> list[ManifestModel]:
+        """Queue order: explicit priority, then config order, with each runtime placed just
+        before the first model that needs it (so an all-GGUF queue starts with llama.cpp)."""
         pri: list[str] = c.get("priority") or []
         rank = {mid: i for i, mid in enumerate(pri)}
         index = {m.id: i for i, m in enumerate(self.models)}
-        return sorted(self.models, key=lambda m: (rank.get(m.id, len(pri)), index[m.id]))
+        base = sorted(self.models, key=lambda m: (rank.get(m.id, len(pri)), index[m.id]))
+        runtimes = {m.id: m for m in base if m.kind == "runtime" and m.id not in rank}
+        floating = set(runtimes)  # placed by dependency rather than by position
+        out: list[ManifestModel] = []
+        for m in base:
+            if m.id in floating:
+                continue
+            for rid in m.requires:
+                if rid in runtimes:
+                    out.append(runtimes.pop(rid))
+            out.append(m)
+        return out + list(runtimes.values())
 
     # ---------- main loop ----------
     def check_guard(self) -> str | None:
@@ -305,7 +339,7 @@ class Manager:
             if (
                 mid in paused
                 or mid in skipped
-                or m.status == "needs-review"
+                or m.status in ("needs-review", "needs-runtime")
                 or self.status.get(mid) in ("blocked", "error", "done")
             ):
                 continue
@@ -438,8 +472,8 @@ class Manager:
             st = "skipped"
         elif self.status.get(m.id) in ("blocked", "error"):
             st = self.status[m.id]
-        elif m.status == "needs-review":
-            st = "needs-review"
+        elif m.status in ("needs-review", "needs-runtime"):
+            st = m.status
         elif m.id in paused or (paused_all and done_b):
             st = "paused"
         elif active:
@@ -457,7 +491,7 @@ class Manager:
         if self.guard and st in ("downloading", "queued"):
             st = "paused"
         left = m.total_bytes - done_b
-        show_error = st in ("error", "blocked", "retrying", "needs-review")
+        show_error = st in ("error", "blocked", "retrying", "needs-review", "needs-runtime")
         return {
             "id": m.id, "name": m.name, "tier": m.tier, "tier_label": m.tier_label,
             "min_hw": m.min_hw, "score": m.score, "repo": m.repo, "license": m.license,
@@ -471,6 +505,10 @@ class Manager:
             "error": self._friendly_error(m, st, now) if show_error else None,
             "origin": m.origin,
             "upstream": m.upstream,
+            "kind": m.kind,
+            "arch": m.arch,
+            "requires": m.requires,
+            "needed_by": [x.id for x in self.models if m.id in x.requires],
             "provenance": {
                 "score": (m.provenance or {}).get("score"),
                 "size": (m.provenance or {}).get("size"),

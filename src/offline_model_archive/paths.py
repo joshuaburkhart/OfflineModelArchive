@@ -76,7 +76,13 @@ class ArchivePaths:
     def plot(self) -> Path:
         return self.state_dir / "perf_vs_size.png"
 
+    @property
+    def runtimes(self) -> Path:
+        return self.root / "runtimes"
+
     def model_dir(self, tier: str, model_id: str) -> Path:
+        if tier == "runtimes":  # runtime components live beside the models, not inside a tier
+            return safe_join(self.runtimes, model_id)
         return safe_join(self.models, tier, model_id)
 
     def file_path(self, tier: str, model_id: str, repo_path: str) -> Path:

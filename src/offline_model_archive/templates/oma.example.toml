@@ -72,6 +72,40 @@ t5-server = "T5 · 256 GB+ / multi-GPU server"
 #   revision optional commit/branch to pin; default is the current main branch at build time
 # README/LICENSE/NOTICE files are always included.
 
+# ---- Runtime components: the software needed to run the models above/below. ----
+# They download like models (resumable, checksum-verified) and are queued just before the
+# first model that needs them. Every GGUF model needs llama.cpp, so it normally comes first.
+[[models]]
+id = "llama-cpp"
+name = "llama.cpp (latest-build: Linux, macOS, Windows builds + source)"
+kind = "runtime"
+source = "github"
+repo = "ggml-org/llama.cpp"
+release = "latest-build"            # a build tag (e.g. "b13146"), or "latest-build"
+include_source = true             # also keep the source to build for anything else
+include = [
+  "*bin-ubuntu-x64.tar.gz", "*bin-ubuntu-vulkan-x64.tar.gz", "*bin-ubuntu-arm64.tar.gz",
+  "llama-*-bin-ubuntu-cuda-13.5-x64.tar.gz", "cudart-llama-*-bin-ubuntu-cuda-13.5-x64.tar.gz",
+  "*bin-macos-arm64.tar.gz", "*bin-macos-x64.tar.gz",
+  "*bin-win-cpu-x64.zip", "*bin-win-vulkan-x64.zip",
+  "llama-*-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip",
+  "*-ui.tar.gz",
+]
+
+[[models]]
+id = "python-wheelhouse"
+name = "Python wheelhouse (convert/serve full-precision checkpoints offline)"
+kind = "runtime"
+source = "pypi"
+requirements = ["torch", "transformers", "gguf", "safetensors", "sentencepiece", "numpy", "protobuf"]
+index_urls = ["https://download.pytorch.org/whl/cpu"]   # CPU-only torch keeps this ~1-2 GB
+python = "3.10"
+platforms = [
+  "manylinux_2_28_x86_64,manylinux_2_27_x86_64,manylinux_2_17_x86_64,manylinux2014_x86_64,linux_x86_64",
+  "macosx_14_0_arm64,macosx_13_0_arm64,macosx_12_0_arm64,macosx_11_0_arm64",
+  "win_amd64",
+]
+
 [[models]]
 id = "qwen3.5-2b"
 name = "Qwen3.5-2B (Q8_0, vision)"
@@ -211,15 +245,6 @@ min_hw = "128 GB RAM/unified"
 score = 28
 
 [[models]]
-id = "ernie-5.5-flash-preview"
-name = "ERNIE 5.5 Flash Preview (MXFP4)"
-tier = "t4-256gb"
-repo = "Xylolabs/ERNIE-5.5-Flash-Preview-GGUF"
-include = ["*MXFP4*.gguf"]
-min_hw = "192 GB RAM/unified"
-score = 31
-
-[[models]]
 id = "mimo-v2.6-flash"
 name = "MiMo-V2.6-Flash (MXFP4)"
 tier = "t4-256gb"
@@ -261,6 +286,12 @@ min_hw = "8-GPU server or ~700 GB RAM"
 score = 38
 
 # Comparison-only points for the score-vs-size chart (not downloaded).
+# ERNIE 5.5 Flash needs an unmerged llama.cpp pull request, so it is listed here instead.
+
+[[reference]]
+name = "ERNIE 5.5 Flash Preview"
+score = 31
+size_gb = 162
 # size_gb = smallest practical ~4-bit build (or the official release where none exists).
 
 [[reference]]
