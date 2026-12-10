@@ -92,7 +92,7 @@ To try the dashboard with no config or downloads: `oma dashboard --demo`.
 ## Configuring models
 
 `oma init` writes a fully commented config (the
-[template](src/offline_model_archive/templates/oma.example.toml) holds an 18-model,
+[template](src/offline_model_archive/templates/oma.example.toml) holds a 19-model,
 roughly 2 TB example library). The essentials:
 
 ```toml

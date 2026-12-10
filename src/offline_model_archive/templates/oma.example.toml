@@ -46,6 +46,16 @@ t5-server = "T5 · 256 GB+ / multi-GPU server"
 # README/LICENSE/NOTICE files are always included.
 
 [[models]]
+id = "qwen3.5-2b"
+name = "Qwen3.5-2B (Q8_0, vision)"
+tier = "t0-edge"
+repo = "unsloth/Qwen3.5-2B-GGUF"
+include = ["*Q8_0.gguf"]
+exclude = ["*mmproj*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "4 GB RAM, CPU/phone ok"
+
+[[models]]
 id = "qwen3-4b"
 name = "Qwen3-4B (Q8_0)"
 tier = "t0-edge"
