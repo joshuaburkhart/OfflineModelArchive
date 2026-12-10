@@ -1,0 +1,467 @@
+"""The download scheduler: queue, workers, stall watchdog, guards, control file and state."""
+
+from __future__ import annotations
+
+import collections
+import fcntl
+import hashlib
+import logging
+import os
+import shutil
+import signal
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from offline_model_archive.config import Config
+from offline_model_archive.downloader import CHUNK, Job, on_disk
+from offline_model_archive.events import EventLog, human, read_json, write_json_atomic
+from offline_model_archive.manifest import ManifestModel, load_manifest
+from offline_model_archive.sources import Source, build_sources
+
+log = logging.getLogger(__name__)
+
+DiskUsage = Callable[[str], Any]
+
+
+def run_commands(m: ManifestModel) -> list[str]:
+    """llama.cpp commands for the main GGUF file(s) of a model."""
+    weights = [
+        f.path
+        for f in m.files
+        if f.path.endswith(".gguf")
+        and "mmproj" not in f.path
+        and not f.path.startswith(("MTP/", "dspark/", "engram/"))
+    ]
+    mains = sorted({p for p in weights if "-of-" not in p or "-00001-of-" in p})
+    mmproj = [f.path for f in m.files if "mmproj" in f.path]
+    extra = f" --mmproj {mmproj[0]}" if mmproj else ""
+    return [f"llama-server -m {p}{extra} -c 32768 -ngl 99 --jinja" for p in mains]
+
+
+def finalize_model(cfg: Config, m: ManifestModel) -> None:
+    """Write SHA256SUMS, RUN.md and manifest-entry.json into a completed model folder."""
+    d = cfg.paths.model_dir(m.tier, m.id)
+    lines = []
+    for f in m.files:
+        sha = f.sha256
+        if not sha:
+            h = hashlib.sha256()
+            with cfg.paths.file_path(m.tier, m.id, f.path).open("rb") as fh:
+                while block := fh.read(CHUNK):
+                    h.update(block)
+            sha = h.hexdigest()
+        lines.append(f"{sha}  {f.path}")
+    (d / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+    score = m.score if m.score is not None else "not scored"
+    run = [
+        f"# {m.name}",
+        "",
+        f"- Source: https://huggingface.co/{m.repo} @ `{m.revision}`",
+        f"- License: {m.license} (see README.md / LICENSE in this folder)",
+        f"- Minimum hardware: {m.min_hw or 'see model card'}",
+        f"- {cfg.score_label}: {score}",
+        "",
+        "Verify offline: `sha256sum -c SHA256SUMS` (or `oma verify " + m.id + "`)",
+        "",
+        "## Run",
+        "",
+    ]
+    cmds = run_commands(m)
+    if cmds:
+        run += [f"```\n{c}\n```" for c in cmds]
+        run.append("\nIf llama.cpp rejects the architecture, use the build named in README.md.")
+    else:
+        run.append(
+            "Safetensors checkpoint: serve with vLLM/SGLang (`vllm serve .`), or convert with "
+            "llama.cpp's `convert_hf_to_gguf.py` and `llama-quantize`."
+        )
+    (d / "RUN.md").write_text("\n".join(run) + "\n")
+    write_json_atomic(d / "manifest-entry.json", m.to_dict())
+
+
+class Manager:
+    def __init__(
+        self,
+        cfg: Config,
+        sources: dict[str, Source] | None = None,
+        disk_usage: DiskUsage = shutil.disk_usage,
+    ) -> None:
+        self.cfg = cfg
+        self.paths = cfg.paths
+        self.a = cfg.archive
+        self.sources = sources or build_sources(cfg.archive.mirrors)
+        self.disk_usage = disk_usage
+        self.events = EventLog(self.paths.events)
+        self.models: list[ManifestModel] = load_manifest(self.paths.manifest)
+        self.jobs: dict[tuple[str, str], Job] = {}
+        self.fails: collections.Counter[tuple[str, str]] = collections.Counter()
+        self.next_try: dict[tuple[str, str], float] = {}
+        self.no_mirror: set[tuple[str, str]] = set()  # (model id, source name)
+        self.net_total: dict[str, int] = {}  # network bytes from finished jobs (for speed)
+        self.status: dict[str, str] = {}  # sticky statuses: done | error | blocked
+        self.errors: dict[str, str] = {}
+        self.retry_seen: dict[str, float] = {}
+        self.samples: collections.deque[tuple[float, int]] = collections.deque(maxlen=120)
+        self.model_samples: dict[str, collections.deque[tuple[float, int]]] = (
+            collections.defaultdict(lambda: collections.deque(maxlen=60))
+        )
+        self.guard: str | None = None
+        self.stop = threading.Event()
+        self.started = time.time()
+
+    # ---------- helpers ----------
+    def final(self, m: ManifestModel, path: str) -> Any:
+        return self.paths.file_path(m.tier, m.id, path)
+
+    def free_bytes(self) -> int:
+        return int(self.disk_usage(str(self.paths.root)).free)
+
+    def pick_source(self, m: ManifestModel, key: tuple[str, str]) -> Source:
+        """Hugging Face first; after a failure alternate with mirrors that carry the model."""
+        mirrors = [
+            s
+            for n, s in self.sources.items()
+            if n != "huggingface" and (m.id, n) not in self.no_mirror
+        ]
+        n = self.fails[key]
+        if n % 2 == 1 and mirrors:
+            return mirrors[(n // 2) % len(mirrors)]
+        return self.sources["huggingface"]
+
+    # ---------- control ----------
+    def control(self) -> dict[str, Any]:
+        c: dict[str, Any] = read_json(self.paths.control, {})
+        for mid, ts in (c.get("retry") or {}).items():
+            if self.retry_seen.get(mid) != ts:
+                self.retry_seen[mid] = ts
+                if self.status.get(mid) in ("error", "blocked"):
+                    self.status.pop(mid, None)
+                    self.errors.pop(mid, None)
+                    for k in [k for k in self.fails if k[0] == mid]:
+                        del self.fails[k]
+                    for k in [k for k in self.next_try if k[0] == mid]:
+                        del self.next_try[k]
+                    self.events.emit("INFO", mid, "retry requested")
+        return c
+
+    def ordered(self, c: dict[str, Any]) -> list[ManifestModel]:
+        pri: list[str] = c.get("priority") or []
+        rank = {mid: i for i, mid in enumerate(pri)}
+        index = {m.id: i for i, m in enumerate(self.models)}
+        return sorted(self.models, key=lambda m: (rank.get(m.id, len(pri)), index[m.id]))
+
+    # ---------- main loop ----------
+    def check_guard(self) -> str | None:
+        if not self.paths.available():
+            return "archive unavailable (drive unplugged?)"
+        free = self.free_bytes()
+        if free < self.a.min_free_gb * 1e9:
+            return f"low disk: {human(free)} free"
+        return None
+
+    def reap(self) -> None:
+        for key, j in list(self.jobs.items()):
+            if j.alive():
+                continue
+            del self.jobs[key]
+            mid = key[0]
+            if j.mark0 is not None:
+                self.net_total[mid] = self.net_total.get(mid, 0) + max(0, j.done - j.mark0)
+            if j.phase == "done":
+                self.fails.pop(key, None)
+                if j.f.size > 1e9:
+                    self.events.emit("INFO", mid, f"verified {j.f.path} ({human(j.f.size)})")
+            elif j.phase == "nomirror":
+                self.no_mirror.add((mid, j.source.name))
+                self.next_try[key] = 0
+                self.events.emit(
+                    "INFO", mid, f"no {j.source.name} mirror ({j.error}); using Hugging Face"
+                )
+            elif j.phase == "gated":
+                self.status[mid] = "blocked"
+                self.errors[mid] = j.error or "gated"
+                self.events.emit(
+                    "BLOCKED",
+                    mid,
+                    f"{j.error} (run `hf auth login`, accept the license, then `oma retry {mid}`)",
+                )
+            elif j.phase == "failed":
+                self.fails[key] += 1
+                n = self.fails[key]
+                wait = self.a.backoff_seconds[min(n - 1, len(self.a.backoff_seconds) - 1)]
+                self.next_try[key] = time.time() + wait
+                self.errors[mid] = j.error or "failed"
+                if n >= self.a.max_failures:
+                    self.status[mid] = "error"
+                    self.events.emit(
+                        "ERROR",
+                        mid,
+                        f"{j.f.path}: {j.error}; giving up after {n} tries (oma retry {mid})",
+                    )
+                else:
+                    self.events.emit(
+                        "RETRY",
+                        mid,
+                        f"{j.f.path}: {j.error}; retry {n}/{self.a.max_failures - 1} in {wait}s",
+                    )
+
+    def watchdog(
+        self, c: dict[str, Any], paused_all: bool, paused: set[str], skipped: set[str]
+    ) -> None:
+        now = time.time()
+        for key, j in self.jobs.items():
+            mid = key[0]
+            if (
+                paused_all
+                or self.guard
+                or mid in paused
+                or mid in skipped
+                or self.status.get(mid) in ("blocked", "error")
+            ):
+                j.cancel.set()
+                continue
+            if j.phase == "downloading" and not j.cancel.is_set():
+                if j.done - j.mark_b > self.a.slow_bytes_per_second * self.a.stall_seconds:
+                    j.mark_t, j.mark_b = now, j.done
+                elif now - j.mark_t > self.a.stall_seconds:
+                    j.error = f"stalled: {human(j.done - j.mark_b)} in {self.a.stall_seconds}s"
+                    self.events.emit("STALL", mid, f"{j.f.path}: {j.error}; restarting connection")
+                    j.cancel.set()
+                    self.fails[key] += 1
+                    self.next_try[key] = now + self.a.backoff_seconds[0]
+
+    def schedule(self, c: dict[str, Any], paused: set[str], skipped: set[str]) -> None:
+        now = time.time()
+        slots = self.a.file_workers - len(self.jobs)
+        for m in self.ordered(c):
+            mid = m.id
+            if (
+                mid in paused
+                or mid in skipped
+                or m.status == "needs-review"
+                or self.status.get(mid) in ("blocked", "error", "done")
+            ):
+                continue
+            pending = []
+            all_done = True
+            for f in m.files:
+                _, ok = on_disk(self.final(m, f.path), f.size)
+                if not ok:
+                    all_done = False
+                    key = (mid, f.path)
+                    if key not in self.jobs and self.next_try.get(key, 0) <= now:
+                        pending.append(f)
+            busy = any(k[0] == mid for k in self.jobs)
+            if all_done:
+                d = self.paths.model_dir(m.tier, m.id)
+                if (d / "SHA256SUMS").exists() and (d / "RUN.md").exists():
+                    self.status[mid] = "done"  # finalized in an earlier run
+                elif not busy:
+                    try:
+                        finalize_model(self.cfg, m)
+                        self.status[mid] = "done"
+                        self.events.emit(
+                            "DONE", mid, f"complete and verified ({human(m.total_bytes)})"
+                        )
+                    except OSError as e:
+                        self.events.emit("ERROR", mid, f"finalize failed: {e}")
+                continue
+            if not busy and pending and slots > 0:
+                done_b = sum(on_disk(self.final(m, f.path), f.size)[0] for f in m.files)
+                what = f"resuming at {human(done_b)}" if done_b else "starting"
+                self.events.emit("START", mid, f"{what} of {human(m.total_bytes)}")
+            for f in sorted(pending, key=lambda f: -f.size):
+                if slots <= 0:
+                    break
+                key = (mid, f.path)
+                src = self.pick_source(m, key)
+                if src.name != "huggingface":
+                    self.events.emit(
+                        "INFO", mid, f"{f.path}: trying {src.name} mirror after failure"
+                    )
+                j = Job(mid, m.repo, m.revision or "main", f, self.final(m, f.path), src)
+                self.jobs[key] = j
+                j.start()
+                slots -= 1
+            if slots <= 0:
+                break
+
+    def tick(self) -> None:
+        c = self.control()
+        paused_all = bool(c.get("paused_all"))
+        paused, skipped = set(c.get("paused") or []), set(c.get("skipped") or [])
+        guard = self.check_guard()
+        if guard != self.guard:
+            self.events.emit(
+                "WARN" if guard else "INFO",
+                None,
+                f"guard: {guard}" if guard else "guard cleared, resuming",
+            )
+            self.guard = guard
+        self.reap()
+        self.watchdog(c, paused_all, paused, skipped)
+        if not (paused_all or guard):
+            self.schedule(c, paused, skipped)
+        self.write_state(paused_all, paused, skipped)
+
+    # ---------- state ----------
+    def model_state(
+        self,
+        m: ManifestModel,
+        active: list[Job],
+        now: float,
+        paused_all: bool,
+        paused: set[str],
+        skipped: set[str],
+    ) -> dict[str, Any]:
+        live = {j.f.path: j for j in active}
+        done_b = nfiles = 0
+        for f in m.files:
+            if f.path in live:
+                b, ok = live[f.path].done, False
+            else:
+                b, ok = on_disk(self.final(m, f.path), f.size)
+            done_b += b
+            nfiles += ok
+        net = sum(j.done - (j.mark0 or 0) for j in active if j.phase == "downloading")
+        s = self.model_samples[m.id]
+        s.append((now, self.net_total.get(m.id, 0) + net))
+        speed = 0.0
+        if len(s) > 1 and s[-1][0] > s[0][0]:
+            speed = max(0.0, (s[-1][1] - s[0][1]) / (s[-1][0] - s[0][0]))
+        if self.status.get(m.id) == "done" or (m.files and nfiles == len(m.files)):
+            st = "done"
+        elif m.id in skipped:
+            st = "skipped"
+        elif self.status.get(m.id) in ("blocked", "error"):
+            st = self.status[m.id]
+        elif m.status == "needs-review":
+            st = "needs-review"
+        elif m.id in paused or (paused_all and done_b):
+            st = "paused"
+        elif active:
+            st = (
+                "verifying"
+                if {j.phase for j in active} <= {"verifying", "rehashing"}
+                else "downloading"
+            )
+        elif done_b:
+            st = "queued"
+        else:
+            st = "planned"
+        if self.guard and st in ("downloading", "queued"):
+            st = "paused"
+        left = m.total_bytes - done_b
+        show_error = st in ("error", "blocked", "queued", "downloading", "needs-review")
+        return {
+            "id": m.id, "name": m.name, "tier": m.tier, "tier_label": m.tier_label,
+            "min_hw": m.min_hw, "score": m.score, "repo": m.repo, "license": m.license,
+            "status": st, "done_bytes": done_b, "total_bytes": m.total_bytes,
+            "files_done": nfiles, "files_total": len(m.files), "speed_bps": speed,
+            "eta_s": (left / speed) if speed > 1 else None,
+            "active_files": [
+                {"path": j.f.path, "phase": j.phase, "done": j.done, "size": j.f.size, "source": j.source.name}
+                for j in active
+            ],
+            "error": (self.errors.get(m.id) or m.error) if show_error else None,
+        }  # fmt: skip
+
+    def write_state(self, paused_all: bool, paused: set[str], skipped: set[str]) -> dict[str, Any]:
+        now = time.time()
+        active: dict[str, list[Job]] = collections.defaultdict(list)
+        for (mid, _), j in self.jobs.items():
+            active[mid].append(j)
+        models = [
+            self.model_state(m, active.get(m.id, []), now, paused_all, paused, skipped)
+            for m in self.models
+        ]
+        net = sum(self.net_total.values()) + sum(
+            j.done - (j.mark0 or 0) for j in self.jobs.values() if j.phase == "downloading"
+        )
+        self.samples.append((now, net))
+        speed = 0.0
+        if len(self.samples) > 1 and self.samples[-1][0] > self.samples[0][0]:
+            speed = max(
+                0.0,
+                (self.samples[-1][1] - self.samples[0][1])
+                / (self.samples[-1][0] - self.samples[0][0]),
+            )
+        done = sum(m["done_bytes"] for m in models)
+        total = sum(m["total_bytes"] for m in models)
+        state = {
+            "updated": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "updated_epoch": now,
+            "pid": os.getpid(),
+            "started": self.started,
+            "paused_all": paused_all,
+            "guard": self.guard,
+            "free_bytes": self.free_bytes() if self.paths.available() else None,
+            "score_label": self.cfg.score_label,
+            "done_bytes": done,
+            "total_bytes": total,
+            "speed_bps": speed,
+            "net_bytes": net,  # cumulative network bytes this session (for speed history)
+            "eta_s": ((total - done) / speed) if speed > 1 else None,
+            "models": models,
+        }
+        if self.paths.available():
+            write_json_atomic(self.paths.state, state)
+        return state
+
+    # ---------- lifecycle ----------
+    def shutdown(self, *_: object) -> None:
+        self.events.emit("INFO", None, "manager stopping; partial files are kept for resume")
+        for j in self.jobs.values():
+            j.cancel.set()
+        self.stop.set()
+
+    def run(self, tick_seconds: float = 2.0) -> None:
+        signal.signal(signal.SIGTERM, self.shutdown)
+        signal.signal(signal.SIGINT, self.shutdown)
+        total = sum(m.total_bytes for m in self.models)
+        self.events.emit(
+            "INFO",
+            None,
+            f"manager started (pid {os.getpid()}), {len(self.models)} models, {human(total)}",
+        )
+        last_reload = time.time()
+        while not self.stop.is_set():
+            if time.time() - last_reload > 60 and self.paths.available():  # pick up manifest edits
+                self.models = load_manifest(self.paths.manifest) or self.models
+                last_reload = time.time()
+            try:
+                self.tick()
+            except Exception:  # keep the service alive; the traceback goes to the journal
+                log.exception("tick failed")
+                self.events.emit("ERROR", None, "tick failed (see `journalctl --user -u oma`)")
+            self.stop.wait(tick_seconds)
+        for j in list(self.jobs.values()):
+            if j.thread:
+                j.thread.join(timeout=20)
+        if self.paths.available():
+            self.write_state(True, set(), set())
+
+
+def run_manager(cfg: Config, wait_seconds: float = 30.0) -> int:
+    """Entry point for `oma run`: single-instance lock, wait for the drive, then run."""
+    lock_path = cfg.paths.lock_file()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log.error("another `oma run` is already managing %s", cfg.paths.root)
+            return 0
+        warned = False
+        while not cfg.paths.available():
+            if not warned:
+                log.warning(
+                    "waiting for %s (drive unplugged, or run `oma build-manifest` first)",
+                    cfg.paths.manifest,
+                )
+                warned = True
+            time.sleep(wait_seconds)
+        Manager(cfg).run()
+    return 0

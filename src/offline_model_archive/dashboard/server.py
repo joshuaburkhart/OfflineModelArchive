@@ -1,0 +1,153 @@
+"""Local dashboard: a stdlib HTTP server for the static page and JSON endpoints.
+
+Endpoints: ``/`` (page with initial data inlined), ``/app.js``, ``/style.css``,
+``/state.json``, ``/perf.json``, ``/telemetry.json`` and ``/events``.
+Binds to 127.0.0.1 by default; it has no authentication, so do not expose it publicly.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import socketserver
+from importlib import resources
+from typing import Any, Protocol
+
+from offline_model_archive.config import Config
+from offline_model_archive.events import EventLog, read_json
+from offline_model_archive.perf import perf_points
+from offline_model_archive.telemetry import Telemetry
+
+STATIC = {"/app.js": "application/javascript", "/style.css": "text/css"}
+
+
+class DataProvider(Protocol):
+    def state(self) -> dict[str, Any] | None: ...
+
+    def perf(self) -> list[dict[str, Any]]: ...
+
+    def telemetry(self) -> dict[str, Any]: ...
+
+    def events(self) -> list[str]: ...
+
+
+class LiveProvider:
+    def __init__(self, cfg: Config, telemetry: Telemetry | None = None) -> None:
+        self.cfg = cfg
+        self.tele = telemetry or Telemetry(cfg.paths)
+
+    def state(self) -> dict[str, Any] | None:
+        data: dict[str, Any] | None = read_json(self.cfg.paths.state, None)
+        return data
+
+    def perf(self) -> list[dict[str, Any]]:
+        return perf_points(self.cfg)
+
+    def telemetry(self) -> dict[str, Any]:
+        return self.tele.snapshot()
+
+    def events(self) -> list[str]:
+        return list(reversed(EventLog(self.cfg.paths.events).tail(40)))
+
+
+class DemoProvider:
+    def state(self) -> dict[str, Any] | None:
+        from offline_model_archive.demo import demo_state
+
+        return demo_state()
+
+    def perf(self) -> list[dict[str, Any]]:
+        from offline_model_archive.demo import demo_perf
+
+        return demo_perf()
+
+    def telemetry(self) -> dict[str, Any]:
+        from offline_model_archive.demo import demo_telemetry
+
+        return demo_telemetry()
+
+    def events(self) -> list[str]:
+        from offline_model_archive.demo import DEMO_EVENTS
+
+        return DEMO_EVENTS
+
+
+def _static(name: str) -> bytes:
+    return (
+        resources.files("offline_model_archive.dashboard").joinpath(f"static/{name}").read_bytes()
+    )
+
+
+def render_index(provider: DataProvider) -> bytes:
+    initial = {
+        "state": provider.state(),
+        "perf": provider.perf(),
+        "telemetry": provider.telemetry(),
+        "events": provider.events(),
+    }
+    # Inline the first frame so the page is complete on first paint (and for screenshots).
+    blob = json.dumps(initial).replace("</", "<\\/")
+    page = _static("index.html").decode()
+    return page.replace(
+        "<!--INITIAL_DATA-->", f'<script id="initial" type="application/json">{blob}</script>'
+    ).encode()
+
+
+def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHandler]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "oma-dashboard"
+
+        def log_message(self, format: str, *args: Any) -> None:  # quiet access log
+            pass
+
+        def send(self, body: bytes | str, ctype: str, code: int = 200) -> None:
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_json(self, data: Any) -> None:
+            self.send(json.dumps(data), "application/json")
+
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                return self.send(render_index(provider), "text/html; charset=utf-8")
+            if path in STATIC:
+                return self.send(_static(path[1:]), STATIC[path] + "; charset=utf-8")
+            if path == "/state.json":
+                st = provider.state()
+                if st is None:
+                    return self.send("no state yet", "text/plain", 503)
+                return self.send_json(st)
+            if path == "/perf.json":
+                return self.send_json(provider.perf())
+            if path == "/telemetry.json":
+                return self.send_json(provider.telemetry())
+            if path == "/events":
+                return self.send("\n".join(provider.events()), "text/plain; charset=utf-8")
+            return self.send("not found", "text/plain", 404)
+
+    return Handler
+
+
+class DashboardServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def serve(cfg: Config | None, host: str, port: int, demo: bool = False) -> None:
+    if demo:
+        provider: DataProvider = DemoProvider()
+    else:
+        assert cfg is not None
+        live = LiveProvider(cfg)
+        live.tele.start()
+        provider = live
+    with DashboardServer((host, port), make_handler(provider)) as httpd:
+        print(f"dashboard: http://{host}:{port}/" + ("  (demo data)" if demo else ""), flush=True)
+        httpd.serve_forever()

@@ -1,0 +1,38 @@
+# Kept deliberately small: runs only when code changes, on the oldest and newest supported
+# Pythons, cancels superseded runs, and uploads no artifacts. Standard GitHub-hosted runners
+# are free for public repositories. Run `scripts/check.sh` to do the same checks locally.
+name: CI
+
+on:
+  pull_request:
+    paths: ["src/**", "tests/**", "pyproject.toml", ".github/workflows/ci.yml"]
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "pyproject.toml", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: true
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff format --check .
+      - run: ruff check .
+      - run: mypy src
+      - run: pytest

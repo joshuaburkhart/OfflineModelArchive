@@ -1,0 +1,267 @@
+# Offline Model Archive configuration
+#
+# Copy this file with `oma init --root /path/to/archive`, then edit the [[models]] list.
+# Everything is written under `root`; nothing else on the machine is touched.
+
+# Label for the `score` field below (shown on the dashboard and the chart).
+# These example scores are the Artificial Analysis Intelligence Index v5 as of December 2026.
+# Model rankings change quickly: check current leaderboards before choosing models.
+score_label = "AA Intelligence Index v5 (Dec 2026)"
+
+[archive]
+# Where models are stored, e.g. the mount point of an external drive (exFAT/ext4/APFS all work).
+root = "/path/to/archive"
+# Pause all downloads when the drive has less than this much free space.
+min_free_gb = 500
+# Files downloaded in parallel. More rarely helps: the bottleneck is usually your connection.
+file_workers = 4
+# Restart a connection that moves less than ~50 KB/s for this many seconds.
+stall_seconds = 300
+# Waits between retries of a failing file, then give up on the model after max_failures.
+backoff_seconds = [60, 120, 300, 900, 1800]
+max_failures = 6
+# Byte sources. Hugging Face pins revisions and checksums; mirrors are tried after a failure and
+# their bytes are accepted only when the checksum matches.
+mirrors = ["huggingface", "modelscope"]
+
+[dashboard]
+host = "127.0.0.1"   # keep local: the dashboard has no authentication
+port = 8765
+
+# Tiers group models by the minimum hardware needed to run them. Order is download order.
+[tiers]
+t0-edge = "T0 · Edge / CPU (8–16 GB RAM)"
+t1-24gb = "T1 · One 24 GB GPU / 32 GB Mac"
+t2-48gb = "T2 · 48 GB GPU / 64 GB Mac"
+t3-128gb = "T3 · 128 GB workstation"
+t4-256gb = "T4 · 192–384 GB memory"
+t5-server = "T5 · 256 GB+ / multi-GPU server"
+
+# Each [[models]] entry pins one Hugging Face repository.
+#   id       folder name (lowercase letters, digits, . _ -)
+#   include  glob patterns for the files to fetch (matched against the path and the file name)
+#   exclude  patterns removed from `include`;  extra: always added (e.g. a vision projector)
+#   score    optional, for the dashboard chart;  plot_gb: size to plot when several quants are kept
+#   revision optional commit/branch to pin; default is the current main branch at build time
+# README/LICENSE/NOTICE files are always included.
+
+[[models]]
+id = "qwen3-4b"
+name = "Qwen3-4B (Q8_0)"
+tier = "t0-edge"
+repo = "Qwen/Qwen3-4B-GGUF"
+include = ["*Q8_0.gguf"]
+min_hw = "8 GB RAM, CPU ok"
+
+[[models]]
+id = "qwen3.5-9b"
+name = "Qwen3.5-9B (Q8_0, vision)"
+tier = "t0-edge"
+repo = "unsloth/Qwen3.5-9B-GGUF"
+include = ["*Q8_0.gguf"]
+exclude = ["*mmproj*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "16 GB RAM / 12 GB GPU"
+
+[[models]]
+id = "gemma-4-e4b"
+name = "Gemma 4 E4B (Q8_0, vision)"
+tier = "t0-edge"
+repo = "unsloth/gemma-4-E4B-it-GGUF"
+include = ["*Q8_0.gguf"]
+exclude = ["*mmproj*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "12 GB RAM, phone/laptop"
+
+[[models]]
+id = "minicpm5-15b-a2.5b"
+name = "MiniCPM5-15B-A2.5B (Q4_K_M)"
+tier = "t0-edge"
+repo = "openbmb/MiniCPM5-15B-A2.5B-GGUF"
+include = ["*Q4_K_M*.gguf"]
+min_hw = "16 GB RAM, CPU ok"
+score = 11
+
+[[models]]
+id = "qwen3.8-27b"
+name = "Qwen3.8-27B (UD-Q4_K_XL + Q8_0)"
+tier = "t1-24gb"
+repo = "unsloth/Qwen3.8-27B-GGUF"
+include = ["*UD-Q4_K_XL*.gguf", "*Q8_0*.gguf"]
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "24 GB GPU (Q4) / 32 GB (Q8)"
+score = 20
+plot_gb = 17.7
+
+[[models]]
+id = "qwen3.8-27b-bf16"
+name = "Qwen3.8-27B (BF16 master, safetensors)"
+tier = "t1-24gb"
+repo = "Qwen/Qwen3.8-27B"
+include = ["*"]
+min_hw = "64 GB+ GPU for serving; any for re-quantizing"
+
+[[models]]
+id = "muse-glimmer-30b"
+name = "Muse Glimmer 30B (UD-Q4_K_XL + Q8_0)"
+tier = "t1-24gb"
+repo = "unsloth/Muse-Glimmer-30B-GGUF"
+include = ["*UD-Q4_K_XL*.gguf", "*Q8_0*.gguf"]
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-Muse-Glimmer-30B-BF16.gguf"]
+min_hw = "24 GB GPU (Q4) / 32 GB (Q8)"
+
+[[models]]
+id = "gemma-4-31b"
+name = "Gemma 4 31B (Q8_0)"
+tier = "t1-24gb"
+repo = "unsloth/gemma-4-31B-it-GGUF"
+include = ["*Q8_0*.gguf"]
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "40 GB GPU/Mac (Q8)"
+
+[[models]]
+id = "gemma-4-26b-a4b"
+name = "Gemma 4 26B-A4B (UD-Q4_K_XL)"
+tier = "t1-24gb"
+repo = "unsloth/gemma-4-26B-A4B-it-GGUF"
+include = ["*UD-Q4_K_XL*.gguf"]
+exclude = ["*mmproj*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "24 GB GPU"
+
+[[models]]
+id = "devstral-small-2-24b"
+name = "Devstral Small 2 24B (Q8_0)"
+tier = "t1-24gb"
+repo = "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF"
+include = ["*Q8_0*.gguf"]
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "32 GB GPU/Mac (Q8)"
+
+[[models]]
+id = "qwen4-35b-a3b"
+name = "Qwen4-35B-A3B (UD-Q4_K_XL + Q8_0)"
+tier = "t2-48gb"
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+include = ["*UD-Q4_K_XL*.gguf", "*Q8_0*.gguf"]
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "24 GB GPU + RAM (Q4) / 64 GB (Q8)"
+score = 25
+plot_gb = 36.2
+
+[[models]]
+id = "qwen3-coder-next"
+name = "Qwen3-Coder-Next 80B-A3B (UD-Q4_K_XL)"
+tier = "t2-48gb"
+repo = "unsloth/Qwen3-Coder-Next-GGUF"
+include = ["*UD-Q4_K_XL*.gguf"]
+min_hw = "48 GB GPU / 64 GB Mac"
+
+[[models]]
+id = "qwen3.8-flash-next"
+name = "Qwen3.8-Flash-Next (UD-Q3_K_XL)"
+tier = "t3-128gb"
+repo = "unsloth/Qwen3.8-Flash-Next-GGUF"
+include = ["*UD-Q3_K_XL*.gguf"]
+exclude = ["*mmproj*"]
+extra = ["mmproj-F16.gguf"]
+min_hw = "128 GB RAM/unified"
+score = 28
+
+[[models]]
+id = "ernie-5.5-flash-preview"
+name = "ERNIE 5.5 Flash Preview (MXFP4)"
+tier = "t4-256gb"
+repo = "Xylolabs/ERNIE-5.5-Flash-Preview-GGUF"
+include = ["*MXFP4*.gguf"]
+min_hw = "192 GB RAM/unified"
+score = 31
+
+[[models]]
+id = "mimo-v2.6-flash"
+name = "MiMo-V2.6-Flash (MXFP4)"
+tier = "t4-256gb"
+repo = "ggml-org/MiMo-V2.6-Flash-RL-GGUF"
+include = ["*MXFP4*.gguf"]
+exclude = ["*mmproj*"]
+extra = ["*mmproj*Q8_0*.gguf"]
+min_hw = "192 GB RAM/unified"
+score = 27
+
+[[models]]
+id = "minimax-m3.1-flash"
+name = "MiniMax-M3.1-Flash (UD-Q4_K_XL)"
+tier = "t4-256gb"
+repo = "unsloth/MiniMax-M3.1-Flash-GGUF"
+include = ["*UD-Q4_K_XL*.gguf"]
+exclude = ["*mmproj*"]
+extra = ["*mmproj*BF16*.gguf"]
+min_hw = "256–384 GB RAM/unified"
+score = 29
+
+[[models]]
+id = "deepseek-v4.1-flash-1017"
+name = "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL)"
+tier = "t5-server"
+repo = "unsloth/DeepSeek-V4.1-Flash-1017-GGUF"
+include = ["*UD-Q2_K_XL*.gguf"]
+exclude = ["*mmproj*"]
+min_hw = "256 GB RAM (Engram table can mmap from SSD)"
+score = 32
+
+[[models]]
+id = "amazon-ergo"
+name = "Amazon Ergo (MXFP4)"
+tier = "t5-server"
+repo = "ggml-org/Ergo-GGUF"
+include = ["*.gguf"]
+min_hw = "8-GPU server or ~700 GB RAM"
+score = 38
+
+# Comparison-only points for the score-vs-size chart (not downloaded).
+# size_gb = smallest practical ~4-bit build (or the official release where none exists).
+
+[[reference]]
+name = "Kimi K3.1 Pro"
+score = 47
+size_gb = 1509
+
+[[reference]]
+name = "Tencent Hy4"
+score = 35
+size_gb = 786
+
+[[reference]]
+name = "Ling 3.2 Flash"
+score = 33
+size_gb = 575
+
+[[reference]]
+name = "Inkling 2 Small"
+score = 31
+size_gb = 354
+
+[[reference]]
+name = "MiMo-V2.6-Pro"
+score = 30
+size_gb = 566
+
+[[reference]]
+name = "GLM-5.3-Flash"
+score = 28
+size_gb = 200
+
+[[reference]]
+name = "Mistral Large 4"
+score = 26
+size_gb = 610
+
+[[reference]]
+name = "Muse Spark Open"
+score = 25
+size_gb = 470

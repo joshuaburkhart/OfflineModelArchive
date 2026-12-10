@@ -1,0 +1,262 @@
+# Offline Model Archive
+
+[![CI](https://github.com/joshuaburkhart/OfflineModelArchive/actions/workflows/ci.yml/badge.svg)](https://github.com/joshuaburkhart/OfflineModelArchive/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+**Build a verified, crash-safe offline library of open-weight LLMs**, and watch it fill up on a
+live dashboard.
+
+Pick models in a TOML file and point the tool at a drive. `oma` downloads every file with
+byte-exact resume, checks every byte against the published checksums, and leaves you with a
+self-describing archive you can carry to places without reliable internet. Each model folder
+includes its license, model card, checksums and a ready-to-run `llama.cpp` command.
+
+![Dashboard: download queue, live network chart, drive usage and score-vs-size chart](docs/images/dashboard.png)
+
+<details><summary>Dark mode</summary>
+
+![Dashboard in dark mode](docs/images/dashboard-dark.png)
+</details>
+
+## Why
+
+Multi-hundred-gigabyte model downloads fail in boring ways: Wi-Fi drops, laptops sleep,
+servers stall, someone unplugs the drive. Standard tools often start a file over from zero,
+or quietly leave a truncated one behind. `oma` is built for unattended, multi-day downloads
+onto removable drives:
+
+| Problem | What `oma` does |
+|---|---|
+| Crash, reboot or power loss mid-file | Resumes from the exact byte reached (`.part` files plus HTTP Range) |
+| Corrupted or truncated data | Hashes while downloading; only a verified file gets its final name |
+| A server that stalls or crawls | A watchdog restarts the connection; failures back off and retry |
+| One source is down or throttled | Falls back to a mirror (ModelScope); bytes accepted only if checksums match |
+| Drive unplugged, or the disk fills up | Pauses automatically and resumes when it's safe |
+| "Is it still running?" | Live dashboard plus a CLI to pause, skip, prioritize and retry |
+| "Which models are worth the space?" | Plots score against download size (score per GB) |
+
+## Features
+
+- **Pinned manifest.** Each repository is resolved to an exact commit, with every file's size
+  and sha256 recorded before anything downloads.
+- **Crash-safe resume.** It is safe to `kill -9` at any point. The state is rebuilt from what's
+  on disk.
+- **Streaming verification.** Downloads are checked against the Hugging Face LFS sha256 or the
+  git blob id.
+- **Mirrors.** Hugging Face is the source of truth. ModelScope, which carries many vendors'
+  official releases, is tried after failures.
+- **Guards.** Downloads pause when free space drops below a threshold, or when the archive
+  disappears (drive unplugged). Nothing is ever written to the empty mount point left behind.
+- **Live dashboard** (local only):
+  - progress per model, per tier and overall
+  - a smooth scrolling chart of archive download speed against system network traffic
+  - drive usage: other data, archive, still to download, and free space after
+  - an interactive score-vs-size chart
+  - recent events
+- **Ready to use offline.** Every model folder gets `SHA256SUMS`, `RUN.md` (llama.cpp command)
+  and `manifest-entry.json`. `oma verify` re-checks everything without a network connection.
+- **systemd user services.** Downloads restart automatically after crashes and reboots.
+
+## Quick start
+
+```bash
+# 1. Install (Python 3.10+). pipx keeps it isolated:
+pipx install "offline-model-archive[plot] @ git+https://github.com/joshuaburkhart/OfflineModelArchive"
+
+# 2. Create a config pointing at your drive, then edit the [[models]] list
+oma init --root /media/you/ArchiveDrive/models
+$EDITOR ~/.config/offline-model-archive/oma.toml
+
+# 3. Resolve and pin the exact files (prints sizes; --dry-run writes nothing)
+oma build-manifest --dry-run
+oma build-manifest
+
+# 4a. Run as background services that survive crashes and reboots (Linux/systemd)...
+oma service install            # add --linger to keep running while logged out
+# 4b. ...or in two terminals
+oma run
+oma dashboard
+
+# 5. Watch it
+xdg-open http://127.0.0.1:8765
+oma status
+```
+
+> **Debian/Ubuntu without `python3-venv`:** if `pipx` or `python -m venv` complains about
+> `ensurepip`, either `sudo apt install python3-venv`, or create the venv with `--without-pip`
+> and install into it with `pip --python /path/to/venv/bin/python install …`.
+
+To try the dashboard with no config or downloads: `oma dashboard --demo`.
+
+## Configuring models
+
+`oma init` writes a fully commented config (the
+[template](src/offline_model_archive/templates/oma.example.toml) holds an 18-model,
+roughly 2 TB example library). The essentials:
+
+```toml
+score_label = "AA Intelligence Index v5 (Dec 2026)"   # what `score` means
+
+[archive]
+root = "/media/you/ArchiveDrive/models"
+min_free_gb = 500                 # pause below this much free space
+mirrors = ["huggingface", "modelscope"]
+
+[tiers]                           # grouped by minimum hardware; this is also the download order
+t0-edge = "T0 · Edge / CPU (8–16 GB RAM)"
+t1-24gb = "T1 · One 24 GB GPU / 32 GB Mac"
+
+[[models]]
+id = "qwen3.8-27b"
+name = "Qwen3.8-27B (UD-Q4_K_XL + Q8_0)"
+tier = "t1-24gb"
+repo = "unsloth/Qwen3.8-27B-GGUF"
+include = ["*UD-Q4_K_XL*.gguf", "*Q8_0*.gguf"]    # glob on the path or the file name
+exclude = ["*mmproj*", "*UD-Q8*"]
+extra = ["mmproj-F16.gguf"]                      # always added (here: the vision projector)
+min_hw = "24 GB GPU (Q4) / 32 GB (Q8)"
+score = 20                                       # optional, for the chart
+plot_gb = 17.7                                   # optional: size to plot when several quants are kept
+
+[[reference]]                     # chart-only comparison points (not downloaded)
+name = "Kimi K3.1 Pro"
+score = 47
+size_gb = 1509
+```
+
+Tips:
+
+- Run `oma build-manifest --dry-run -v` to see every file each model will pull, before
+  committing disk space.
+- Sharded GGUFs often live in folders (`UD-Q4_K_XL/…-00001-of-00003.gguf`). Patterns match
+  either the full path or the file name.
+- Large MoE releases sometimes ship optional extras (Engram tables, MTP or draft models).
+  Read the model card and include them only if you need them.
+- `README.md`, `LICENSE*`, `NOTICE*` and `USE_POLICY*` are always downloaded with each model.
+- For a gated repository, run `hf auth login`, accept the license on the model page, then
+  `oma retry <id>`.
+
+### Choosing models by score per GB
+
+`oma plot` writes the chart below (and the dashboard shows an interactive version). The dashed
+lines mark equal **points per 100 GB**, so models toward the upper left give the most capability
+per byte you carry.
+
+![Score vs. download size](docs/images/perf_vs_size.png)
+
+The example scores are the Artificial Analysis Intelligence Index v5 as of December 2026.
+Rankings change quickly, so check current leaderboards before you build your own list.
+
+## How it works
+
+```
+oma.toml ──► build-manifest ──► manifest.json (pinned commit, file sizes, sha256)
+                                     │
+                       oma run (scheduler, every 2 s)
+         ┌──────────────┬────────────┴───────────┬──────────────────┐
+     guards:        control.json:          workers (4):        state.json +
+  drive present?    pause / skip /      Range GET → .part      events.log
+  disk space?       prioritize / retry  hash while streaming        │
+                                        verify → rename        oma dashboard
+                                                               (+ network/disk sampler)
+```
+
+- **A final file name means a verified file.** On restart the manager re-hashes any `.part`
+  prefix, continues with `Range: bytes=N-`, and renames only after the checksum matches.
+- **The truth is on disk.** `state.json` is a cache. Deleting it, or the whole `_manager`
+  folder apart from `manifest.json`, loses nothing.
+- **Mirrors can't alter files.** A mirror only supplies bytes; the pinned Hugging Face
+  checksum decides what is accepted. Hugging Face tokens are never sent to other hosts.
+- **Paths from repositories are untrusted.** Absolute paths, `..` segments and symlink
+  escapes are rejected before anything is written.
+
+Archive layout:
+
+```
+<root>/models/<tier>/<model-id>/   weights, README.md, LICENSE, SHA256SUMS, RUN.md, manifest-entry.json
+<root>/_manager/                   manifest.json, state.json, control.json, events.log, perf_vs_size.png
+```
+
+## CLI reference
+
+| Command | What it does |
+|---|---|
+| `oma init [--root PATH] [-o FILE]` | Write a commented starter config |
+| `oma build-manifest [--dry-run] [--only id,id] [-v]` | Resolve repos and pin exact files; print sizes |
+| `oma run` | Run the download manager in the foreground |
+| `oma dashboard [--port N] [--demo]` | Serve the dashboard (127.0.0.1:8765 by default) |
+| `oma status` / `oma events [-n N]` | Progress table and recent events |
+| `oma pause [id…]` / `oma resume [id…]` | Pause or resume everything, or specific models |
+| `oma skip id…` / `oma unskip id…` | Drop models from the queue, or restore them (files are kept) |
+| `oma prioritize id…` | Move models to the front of the queue |
+| `oma retry id…` | Clear an error or blocked state |
+| `oma verify [id…]` | Re-hash completed models against `SHA256SUMS` (offline) |
+| `oma plot [-o FILE] [--demo]` | Score-vs-size PNG (needs the `[plot]` extra) |
+| `oma service install\|uninstall\|status [--linger]` | systemd user services `oma` and `oma-dashboard` |
+
+The config is found via `--config`, then `$OMA_CONFIG`, then `./oma.toml`, then
+`~/.config/offline-model-archive/oma.toml`.
+
+## Using the archive offline
+
+1. Copy or carry the drive. Check it with `oma verify` (or `sha256sum -c SHA256SUMS` inside a
+   model folder; no install needed).
+2. Open the model's `RUN.md` for the exact command, for example:
+   ```
+   llama-server -m UD-Q4_K_XL/Model-UD-Q4_K_XL-00001-of-00002.gguf --mmproj mmproj-F16.gguf -c 32768 -ngl 99 --jinja
+   ```
+3. Bring the runtime too. Put matching `llama.cpp` release binaries, or the source, on the
+   same drive. Brand-new architectures sometimes need a specific build, which the model's
+   README names.
+
+## FAQ
+
+**Why is it slow?** Usually because of your internet connection, not the source. Compare with a
+single `curl` from Hugging Face and from another CDN. On a ~25 Mbit/s link, 2 TB takes about a
+week no matter how many connections or mirrors are used. The dashboard's network chart shows
+whether the archive is using all your bandwidth or competing with other traffic.
+
+**Why not just `hf download`?** Recent `huggingface_hub` versions write to a process-unique
+temporary file and delete it on failure, so an interrupted 50 GB shard starts over from zero.
+`oma` keeps partial data and resumes it.
+
+**Does it work on exFAT / external drives?** Yes. That's the main use case. `oma` needs no
+symlinks or file permissions on the drive, keeps its lock file on local disk, and checks that
+the drive is mounted before each write.
+
+**macOS / Windows?** The downloader and dashboard are plain Python and run on macOS. Services
+and system network stats are Linux-only (on macOS, use `oma run` in a terminal or a `launchd`
+job; the chart then shows archive speed only). Windows is untested.
+
+**Is the dashboard safe to expose?** No. It has no authentication. It binds to 127.0.0.1;
+use an SSH tunnel for remote viewing.
+
+**Will this cost me GitHub Actions minutes?** No. CI only runs on pushes and pull requests
+that change code, on two Python versions, with a 10-minute cap. Standard GitHub-hosted runners
+are free for public repositories, and forks run CI on their own account. `scripts/check.sh`
+runs the same checks locally.
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+scripts/check.sh          # ruff format --check, ruff check, mypy, pytest
+scripts/screenshot.sh     # regenerate the README images from demo data (needs Firefox or Chromium)
+```
+
+The tests need no network access: a local Range-capable HTTP server simulates resumes,
+ignored Range headers, 403/404/500 errors, stalls and mirror fallback. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Disclaimer
+
+This tool downloads files that their publishers make available. **Each model has its own
+license, which you are responsible for following**; `oma` saves it next to the weights. Scores
+shown in examples come from third-party leaderboards and are not endorsements. This project is
+not affiliated with Hugging Face, ModelScope, Artificial Analysis, or any model vendor.
+
+## License
+
+[MIT](LICENSE)

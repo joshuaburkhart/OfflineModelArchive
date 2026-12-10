@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline model archive</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>Offline model archive</h1>
+    <div class="sub" id="sub">connecting…</div>
+  </header>
+
+  <section class="card">
+    <div class="stats" id="stats"></div>
+    <div class="bar big" id="obar" role="progressbar" aria-label="Overall progress"><span style="width:0"></span></div>
+    <div id="banners"></div>
+  </section>
+
+  <section class="grid net">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="title">Network</div>
+          <div class="sub">Download speed history · updates every second</div>
+        </div>
+        <div class="seg" role="group" aria-label="Time window" id="win">
+          <button data-w="60">1 min</button><button data-w="300" class="on">5 min</button><button data-w="600">10 min</button>
+        </div>
+      </div>
+      <div class="legend live" id="netlegend"></div>
+      <div class="chartbox"><canvas id="netchart" aria-label="Network throughput over time" role="img"></canvas>
+        <div class="tip" id="nettip"></div></div>
+      <div class="sub" id="netnote"></div>
+    </div>
+    <div class="card">
+      <div class="title">Archive drive</div>
+      <div class="sub">Partition holding the download directory</div>
+      <div id="disk"></div>
+    </div>
+  </section>
+
+  <section class="grid main">
+    <div class="card" id="queue"></div>
+    <div>
+      <div class="card">
+        <div class="title">Score vs. download size</div>
+        <div class="sub"><span id="scorelabel">Score</span> · log-scale size · dashed lines = equal points per 100 GB</div>
+        <div class="legend"><span style="--c:var(--series-1)">In archive</span><span style="--c:var(--muted)">Reference only</span></div>
+        <div id="chart"></div>
+        <details><summary>Table view</summary><table class="t" id="ptable"></table></details>
+      </div>
+      <div class="card">
+        <div class="title">Recent events</div>
+        <pre id="events"></pre>
+      </div>
+    </div>
+  </section>
+  <div class="tip" id="tip"></div>
+</div>
+<!--INITIAL_DATA-->
+<script src="app.js"></script>
+</body>
+</html>

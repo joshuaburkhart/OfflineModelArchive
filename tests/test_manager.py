@@ -1,0 +1,126 @@
+import json
+import os
+import time
+from collections import namedtuple
+from pathlib import Path
+
+from conftest import FakeHub, FakeSource, make_config, write_manifest
+
+from offline_model_archive.control import apply
+from offline_model_archive.manager import Manager, run_commands
+from offline_model_archive.verify import verify_models
+
+Usage = namedtuple("Usage", "total used free")
+PLENTY = lambda _p: Usage(10**13, 0, 10**13)  # noqa: E731
+
+
+def run_until(mgr: Manager, cond, timeout: float = 15.0) -> None:  # type: ignore[no-untyped-def]
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        mgr.tick()
+        if cond():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not reached; events:\n" + mgr.paths.events.read_text())
+
+
+def make(tmp_path: Path, hub: FakeHub, entries, **archive) -> Manager:  # type: ignore[no-untyped-def]
+    cfg = make_config(tmp_path / "archive", **archive)
+    write_manifest(cfg, entries)
+    return Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+
+
+def test_downloads_finalizes_and_verifies(hub: FakeHub, tmp_path: Path) -> None:
+    a = hub.add("model-00001-of-00002.gguf", os.urandom(50_000))
+    b = hub.add("model-00002-of-00002.gguf", os.urandom(70_000))
+    r = hub.add("README.md", b"card")
+    mgr = make(tmp_path, hub, {"m1": [a, b, r]})
+    run_until(mgr, lambda: mgr.status.get("m1") == "done")
+    d = mgr.paths.model_dir("t0", "m1")
+    assert (d / "SHA256SUMS").read_text().count("\n") == 3
+    assert "llama-server -m model-00001-of-00002.gguf" in (d / "RUN.md").read_text()
+    state = json.loads(mgr.paths.state.read_text())
+    assert state["models"][0]["status"] == "done"
+    assert state["done_bytes"] == state["total_bytes"] == a.size + b.size + r.size
+    assert "DONE" in mgr.paths.events.read_text()
+    results = verify_models(mgr.cfg)
+    assert results[0].passed
+    (d / "model-00002-of-00002.gguf").write_bytes(os.urandom(70_000))  # tamper
+    assert not verify_models(mgr.cfg)[0].passed
+
+
+def test_rebuilds_state_from_disk_without_refetching(hub: FakeHub, tmp_path: Path) -> None:
+    data = os.urandom(40_000)
+    e = hub.add("w.gguf", data)
+    mgr = make(tmp_path, hub, {"m1": [e]})
+    final = mgr.paths.file_path("t0", "m1", "w.gguf")
+    final.parent.mkdir(parents=True)
+    final.write_bytes(data)
+    run_until(mgr, lambda: mgr.status.get("m1") == "done")
+    assert hub.requests == []
+
+
+def test_pause_all_and_skip(hub: FakeHub, tmp_path: Path) -> None:
+    e1, e2 = hub.add("a.gguf", os.urandom(10_000)), hub.add("b.gguf", os.urandom(10_000))
+    mgr = make(tmp_path, hub, {"m1": [e1], "m2": [e2]})
+    apply(mgr.paths, "pause", [])
+    mgr.tick()
+    assert not mgr.jobs and hub.requests == []
+    apply(mgr.paths, "resume", [])
+    apply(mgr.paths, "skip", ["m2"])
+    run_until(mgr, lambda: mgr.status.get("m1") == "done")
+    mgr.tick()
+    assert [p for p, _ in hub.requests] == ["a.gguf"]
+    assert json.loads(mgr.paths.state.read_text())["models"][1]["status"] == "skipped"
+
+
+def test_low_disk_guard_blocks_scheduling(hub: FakeHub, tmp_path: Path) -> None:
+    e = hub.add("a.gguf", os.urandom(10_000))
+    mgr = make(tmp_path, hub, {"m1": [e]}, min_free_gb=1)
+    mgr.disk_usage = lambda _p: Usage(10**12, 10**12, 10**8)
+    mgr.tick()
+    assert mgr.guard and "low disk" in mgr.guard and not mgr.jobs
+    assert "guard: low disk" in mgr.paths.events.read_text()
+
+
+def test_gated_model_is_blocked_then_retryable(hub: FakeHub, tmp_path: Path) -> None:
+    e = hub.add("g.gguf", os.urandom(10_000), mode="403")
+    mgr = make(tmp_path, hub, {"m1": [e]})
+    run_until(mgr, lambda: mgr.status.get("m1") == "blocked")
+    hub.blobs["g.gguf"].mode = "ok"
+    apply(mgr.paths, "retry", ["m1"])
+    run_until(mgr, lambda: mgr.status.get("m1") == "done")
+
+
+def test_failures_back_off_then_switch_to_mirror(hub: FakeHub, tmp_path: Path) -> None:
+    e = hub.add("a.gguf", os.urandom(10_000), mode="500")
+    cfg = make_config(tmp_path / "archive", backoff_seconds=(0,))
+    write_manifest(cfg, {"m1": [e]})
+    mirror_hub = FakeHub(
+        blobs={"a.gguf": hub.blobs["a.gguf"].__class__(hub.blobs["a.gguf"].data)}, port=hub.port
+    )
+    mgr = Manager(cfg, sources={"huggingface": FakeSource(hub), "modelscope": FakeSource(mirror_hub, "modelscope")},
+                  disk_usage=PLENTY)  # fmt: skip
+    run_until(mgr, lambda: mgr.fails[("m1", "a.gguf")] >= 1)
+    hub.blobs["a.gguf"].mode = "ok"  # the shared fake server now serves it to the "mirror"
+    run_until(mgr, lambda: mgr.status.get("m1") == "done")
+    assert "trying modelscope mirror" in mgr.paths.events.read_text()
+
+
+def test_stall_watchdog_restarts_connection(hub: FakeHub, tmp_path: Path) -> None:
+    e = hub.add("h.gguf", os.urandom(100_000), mode="hang")
+    mgr = make(tmp_path, hub, {"m1": [e]}, stall_seconds=1)
+    run_until(mgr, lambda: "STALL" in mgr.paths.events.read_text(), timeout=10)
+    assert mgr.fails[("m1", "h.gguf")] >= 1
+
+
+def test_run_commands_pick_first_shard_and_projector() -> None:
+    from offline_model_archive.manifest import FileEntry, ManifestModel
+
+    m = ManifestModel(id="x", name="x", tier="t0", tier_label="t", repo="o/x", files=[
+        FileEntry("Q4/x-00001-of-00002.gguf", 1), FileEntry("Q4/x-00002-of-00002.gguf", 1),
+        FileEntry("mmproj-F16.gguf", 1), FileEntry("MTP/draft.gguf", 1),
+    ])  # fmt: skip
+    assert run_commands(m) == [
+        "llama-server -m Q4/x-00001-of-00002.gguf --mmproj mmproj-F16.gguf -c 32768 -ngl 99 --jinja"
+    ]
