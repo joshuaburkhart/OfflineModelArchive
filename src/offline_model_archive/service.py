@@ -47,7 +47,32 @@ def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def install(config: Path, linger: bool = False) -> list[Path]:
+SCAN_SERVICE = "oma-scan.service"
+SCAN_TIMER = "oma-scan.timer"
+
+
+def render_scan_units(config: Path, interval_hours: float) -> dict[str, str]:
+    """A oneshot scan service plus a timer: shortly after boot, then every ``interval_hours``."""
+    exec_start = f'"{sys.executable}" -m offline_model_archive --config "{config}" scan'
+    hours = max(1, round(interval_hours))
+    return {
+        SCAN_SERVICE: (
+            "[Unit]\nDescription=Offline model archive: scan for new frontier models\n"
+            "After=network-online.target\n\n"
+            f"[Service]\nType=oneshot\nExecStart={exec_start}\nNice=15\nTimeoutStartSec=2h\n"
+            "Environment=PYTHONUNBUFFERED=1\n"
+        ),
+        SCAN_TIMER: (
+            "[Unit]\nDescription=Run the offline model archive scan periodically\n\n"
+            f"[Timer]\nOnBootSec=15min\nOnUnitActiveSec={hours}h\nRandomizedDelaySec=20min\n"
+            f"Unit={SCAN_SERVICE}\n\n[Install]\nWantedBy=timers.target\n"
+        ),
+    }
+
+
+def install(
+    config: Path, linger: bool = False, scan_interval_hours: float | None = None
+) -> list[Path]:
     d = unit_dir()
     d.mkdir(parents=True, exist_ok=True)
     written = []
@@ -55,8 +80,14 @@ def install(config: Path, linger: bool = False) -> list[Path]:
         p = d / name
         p.write_text(render_unit(desc, sub, extra, config.resolve()))
         written.append(p)
+    enable = list(UNITS)
+    if scan_interval_hours:
+        for name, text in render_scan_units(config.resolve(), scan_interval_hours).items():
+            (d / name).write_text(text)
+            written.append(d / name)
+        enable.append(SCAN_TIMER)
     _systemctl("daemon-reload")
-    r = _systemctl("enable", "--now", *UNITS)
+    r = _systemctl("enable", "--now", *enable)
     if r.returncode:
         raise SystemExit(r.stderr.strip())
     if linger:
@@ -65,11 +96,11 @@ def install(config: Path, linger: bool = False) -> list[Path]:
 
 
 def uninstall() -> None:
-    _systemctl("disable", "--now", *UNITS)
-    for name in UNITS:
+    _systemctl("disable", "--now", *UNITS, SCAN_TIMER)
+    for name in [*UNITS, SCAN_SERVICE, SCAN_TIMER]:
         (unit_dir() / name).unlink(missing_ok=True)
     _systemctl("daemon-reload")
 
 
 def status() -> str:
-    return _systemctl("status", "--no-pager", "--lines=5", *UNITS).stdout
+    return _systemctl("status", "--no-pager", "--lines=5", *UNITS, SCAN_TIMER).stdout

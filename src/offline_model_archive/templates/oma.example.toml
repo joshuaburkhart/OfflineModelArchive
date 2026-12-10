@@ -28,6 +28,33 @@ mirrors = ["huggingface", "modelscope"]
 host = "127.0.0.1"   # keep local: the dashboard has no authentication
 port = 8765
 
+# Automatic discovery of new open-weight models (README: "New model scan"). The scan never
+# edits this file: models it adds are kept in <root>/_manager/discovered.json.
+[scan]
+enabled = true                       # `oma service install` adds a timer that runs `oma scan`
+interval_hours = 24
+metric = "aa_intelligence_index"     # frontier axis: aa_intelligence_index | epoch_eci | lmarena_text_elo
+auto_add = true                      # queue frontier models automatically (false = suggest only)
+max_model_gb = 400                   # never auto-add a single model larger than this
+# budget_gb = 2500                   # cap for the whole archive (default: limited by free space)
+quant_preference = ["UD-Q4_K_XL", "Q4_K_M", "MXFP4_MOE", "MXFP4", "UD-Q3_K_XL", "Q4_0", "IQ4_XS", "Q8_0"]
+publishers = ["unsloth", "ggml-org", "bartowski", "lmstudio-community"]  # trusted GGUF builders, in order
+allow_original = false               # also consider full safetensors checkpoints when no GGUF exists
+# licenses = ["apache-2.0", "mit"]   # only auto-add these licenses (default: any)
+sources = ["openrouter", "artificial_analysis", "epoch", "epoch_eci", "lmarena"]
+# Optional: a free Artificial Analysis API key (artificialanalysis.ai) makes AA the primary score
+# source. Put it in this environment variable, or in a file named by aa_api_key_file.
+aa_api_key_env = "ARTIFICIAL_ANALYSIS_API_KEY"
+# aa_api_key_file = "~/.config/offline-model-archive/aa.key"
+
+# Where auto-added models go, by download size in GB (bigger than every limit: the last tier).
+[scan.tier_max_gb]
+t0-edge = 12
+t1-24gb = 40
+t2-48gb = 110
+t3-128gb = 130
+t4-256gb = 300
+
 # Tiers group models by the minimum hardware needed to run them. Order is download order.
 [tiers]
 t0-edge = "T0 · Edge / CPU (8–16 GB RAM)"

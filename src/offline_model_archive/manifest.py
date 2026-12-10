@@ -43,6 +43,9 @@ class ManifestModel:
     license: str | None = None
     status: str = "planned"  # planned | needs-review
     error: str | None = None
+    upstream: str | None = None  # the original model repo this build derives from
+    origin: str = "config"  # config | scan
+    provenance: dict[str, Any] = field(default_factory=dict)  # where score/size/weights came from
     files: list[FileEntry] = field(default_factory=list)
 
     @property
@@ -127,6 +130,9 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
         score=spec.score,
         plot_gb=spec.plot_gb,
         status="needs-review",
+        upstream=spec.upstream,
+        origin=spec.origin,
+        provenance=dict(spec.provenance or {}),
     )
     try:
         info = api.model_info(spec.repo, revision=spec.revision)
@@ -136,8 +142,26 @@ def resolve_model(api: HubApi, spec: ModelSpec, config: Config) -> ManifestModel
         entry.license = (
             card.get("license") if hasattr(card, "get") else None
         ) or "see LICENSE/README"
+        if not entry.upstream:
+            base = card.get("base_model") if hasattr(card, "get") else None
+            if isinstance(base, list):
+                base = base[0] if base else None
+            entry.upstream = (
+                str(base) if base else (None if "gguf" in spec.repo.lower() else spec.repo)
+            )
         tree = api.list_repo_tree(spec.repo, recursive=True, revision=info.sha, expand=True)
         entry.files = select_files(tree, spec, config.archive.docs)
+        entry.provenance.setdefault(
+            "size",
+            {"source": "Hugging Face API", "url": f"https://huggingface.co/{spec.repo}/tree/{info.sha}",
+             "bytes": sum(f.size for f in entry.files)},
+        )  # fmt: skip
+        if spec.score is not None:
+            entry.provenance.setdefault(
+                "score",
+                {"value": spec.score, "metric": config.score_label, "source": "config file"},
+            )
+        entry.provenance.setdefault("weights", list(config.archive.mirrors))
     except UnsafePathError as e:
         entry.error = str(e)
         return entry
@@ -171,9 +195,11 @@ def build_manifest(
         from huggingface_hub import HfApi
 
         api = cast(HubApi, HfApi())
+    from offline_model_archive.scan.store import effective_models
+
     old = {m.id: m for m in load_manifest(config.paths.manifest)}
     out: list[ManifestModel] = []
-    for spec in config.models:
+    for spec in effective_models(config):
         if only and spec.id not in only and spec.id in old:
             out.append(old[spec.id])
         else:

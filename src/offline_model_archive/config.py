@@ -61,6 +61,10 @@ class ModelSpec:
     score: float | None = None
     plot_gb: float | None = None
     revision: str | None = None
+    upstream: str | None = None  # original (non-quantized) repo, e.g. "Qwen/Qwen3.8-27B"
+    ollama: str | None = None  # optional Ollama tag used to cross-check the size, e.g. "qwen3.5:2b"
+    origin: str = "config"  # config | scan
+    provenance: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,50 @@ class ArchiveSettings:
     docs: tuple[str, ...] = DEFAULT_DOCS
 
 
+DEFAULT_QUANTS = (
+    "UD-Q4_K_XL",
+    "Q4_K_M",
+    "MXFP4_MOE",
+    "MXFP4",
+    "UD-Q3_K_XL",
+    "Q4_0",
+    "IQ4_XS",
+    "Q8_0",
+)
+DEFAULT_PUBLISHERS = ("unsloth", "ggml-org", "bartowski", "lmstudio-community")
+KNOWN_SCAN_SOURCES = ("openrouter", "artificial_analysis", "epoch", "epoch_eci", "lmarena")
+
+
+@dataclass(frozen=True)
+class ScanSettings:
+    """Automatic discovery of new models that improve the score-per-GB frontier."""
+
+    enabled: bool = True
+    interval_hours: float = 24
+    metric: str = "aa_intelligence_index"  # aa_intelligence_index | epoch_eci | lmarena_text_elo
+    auto_add: bool = True
+    max_model_gb: float = 400.0
+    budget_gb: float | None = None  # cap on the whole archive; None = limited by free space only
+    min_score: float | None = None
+    quant_preference: tuple[str, ...] = DEFAULT_QUANTS
+    publishers: tuple[str, ...] = DEFAULT_PUBLISHERS
+    licenses: tuple[str, ...] = ()  # allowed licenses; empty = any
+    allow_original: bool = False  # fall back to full safetensors checkpoints when no GGUF exists
+    sources: tuple[str, ...] = KNOWN_SCAN_SOURCES
+    tier_max_gb: Mapping[str, float] = field(
+        default_factory=dict
+    )  # tier id -> largest size placed there
+    max_lookups: int = 40  # repo lookups per scan (politeness)
+    aa_api_key_env: str = "ARTIFICIAL_ANALYSIS_API_KEY"
+    aa_api_key_file: Path | None = None
+
+    def aa_api_key(self) -> str | None:
+        key = os.environ.get(self.aa_api_key_env)
+        if not key and self.aa_api_key_file and self.aa_api_key_file.is_file():
+            key = self.aa_api_key_file.read_text().strip()
+        return key or None
+
+
 @dataclass(frozen=True)
 class DashboardSettings:
     host: str = "127.0.0.1"
@@ -98,6 +146,7 @@ class Config:
     reference: tuple[ReferenceModel, ...] = ()
     score_label: str = "Score"
     source: Path | None = None
+    scan: ScanSettings = field(default_factory=ScanSettings)
 
     @property
     def paths(self) -> ArchivePaths:
@@ -215,6 +264,8 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
                 score=_num(raw.get("score"), f"{where}.score"),
                 plot_gb=_num(raw.get("plot_gb"), f"{where}.plot_gb"),
                 revision=str(raw["revision"]) if raw.get("revision") else None,
+                upstream=str(raw["upstream"]) if raw.get("upstream") else None,
+                ollama=str(raw["ollama"]) if raw.get("ollama") else None,
             )
         )
     if not models:
@@ -229,6 +280,8 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
         except (KeyError, TypeError, ValueError) as e:
             raise ConfigError(f"reference[{i}]: needs name, score and size_gb ({e})") from e
 
+    scan = parse_scan(data.get("scan", {}), tiers, source)
+
     return Config(
         archive=settings,
         dashboard=dashboard,
@@ -237,7 +290,55 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
         reference=tuple(reference),
         score_label=str(data.get("score_label", "Score")),
         source=source,
+        scan=scan,
     )
+
+
+def parse_scan(
+    raw: Mapping[str, Any], tiers: Mapping[str, str], source: Path | None
+) -> ScanSettings:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("[scan] must be a table")
+    metric = str(raw.get("metric", "aa_intelligence_index"))
+    if metric not in ("aa_intelligence_index", "epoch_eci", "lmarena_text_elo"):
+        raise ConfigError(f"scan.metric: unknown metric {metric!r}")
+    sources = _strs(raw.get("sources", list(KNOWN_SCAN_SOURCES)), "scan.sources")
+    for s in sources:
+        if s not in KNOWN_SCAN_SOURCES:
+            raise ConfigError(f"scan.sources: unknown source {s!r} (known: {KNOWN_SCAN_SOURCES})")
+    tier_max = raw.get("tier_max_gb", {})
+    if not isinstance(tier_max, Mapping):
+        raise ConfigError("scan.tier_max_gb must map tier ids to sizes in GB")
+    for t in tier_max:
+        if t not in tiers:
+            raise ConfigError(f"scan.tier_max_gb: tier {t!r} is not defined in [tiers]")
+    key_file = raw.get("aa_api_key_file")
+    key_path = Path(str(key_file)).expanduser() if key_file else None
+    if key_path and not key_path.is_absolute() and source:
+        key_path = source.parent / key_path
+    try:
+        return ScanSettings(
+            enabled=bool(raw.get("enabled", True)),
+            interval_hours=float(raw.get("interval_hours", 24)),
+            metric=metric,
+            auto_add=bool(raw.get("auto_add", True)),
+            max_model_gb=float(raw.get("max_model_gb", 400)),
+            budget_gb=_num(raw.get("budget_gb"), "scan.budget_gb"),
+            min_score=_num(raw.get("min_score"), "scan.min_score"),
+            quant_preference=_strs(
+                raw.get("quant_preference", list(DEFAULT_QUANTS)), "scan.quant_preference"
+            ),
+            publishers=_strs(raw.get("publishers", list(DEFAULT_PUBLISHERS)), "scan.publishers"),
+            licenses=tuple(s.lower() for s in _strs(raw.get("licenses", []), "scan.licenses")),
+            allow_original=bool(raw.get("allow_original", False)),
+            sources=sources,
+            tier_max_gb={str(k): float(v) for k, v in tier_max.items()},
+            max_lookups=int(raw.get("max_lookups", 40)),
+            aa_api_key_env=str(raw.get("aa_api_key_env", "ARTIFICIAL_ANALYSIS_API_KEY")),
+            aa_api_key_file=key_path,
+        )
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"[scan]: {e}") from e
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:

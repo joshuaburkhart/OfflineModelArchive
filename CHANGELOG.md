@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-10)
+
+- New model scan (`oma scan`, daily `oma-scan.timer`): finds open-weight models beyond the
+  archive's score-per-GB frontier and queues them automatically within size and space budgets
+- Sources: Artificial Analysis API, OpenRouter catalog, Epoch AI models and Capabilities Index,
+  LMArena leaderboard; sizes from Hugging Face, cross-checked with ModelScope and Ollama
+- Provenance for every model (score, size and download sources) on the dashboard and in a
+  `PROVENANCE.md` per archived model; `upstream` recorded from Hugging Face model cards
+- Dashboard: New model scan panel with source status, decisions and reasons, source credits
+- `oma discoveries`, `oma ignore`/`unignore`; `[scan]` config section
+
 ## 0.2.0 (2026-12-10)
 
 - Dashboard settings toolbar: Auto/Light/Dark theme, MB/s or Mbit/s, hide completed models

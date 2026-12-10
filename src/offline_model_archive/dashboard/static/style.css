@@ -143,6 +143,22 @@ table.t td, table.t th { padding: 3px 6px; border-top: 1px solid var(--border); 
 table.t td:first-child, table.t th:first-child { text-align: left; }
 details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
 
+/* scan */
+.srcs { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 10px 0; font-size: 12px; }
+.srcs li { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; color: var(--text-secondary); }
+.srcs li.ok b { color: var(--good-text); } .srcs li.fail b { color: var(--crit-text); } .srcs li.off b { color: var(--text-secondary); }
+.scan-wrap { overflow-x: auto; }
+table.scan { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.scan th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; }
+table.scan td { border-top: 1px solid var(--border); padding: 6px 8px; vertical-align: top; }
+table.scan td.n { text-align: right; white-space: nowrap; }
+table.scan .why { color: var(--text-secondary); }
+.b-added { color: var(--good-text); } .b-suggest { color: var(--series-1); } .b-skip, .b-deferred { color: var(--text-secondary); }
+.viz-root a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: 2px; }
+.viz-root a:hover { text-decoration-color: currentColor; }
+.credits { font-size: 11.5px; color: var(--text-secondary); margin: 10px 0 0; }
+.origin { color: var(--series-1); }
+
 @media (prefers-reduced-motion: reduce) {
   .ready .bar > span, .ready .switch .track::after { transition: none; }
 }

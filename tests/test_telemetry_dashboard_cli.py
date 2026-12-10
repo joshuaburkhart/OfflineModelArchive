@@ -127,6 +127,7 @@ def test_dashboard_demo_endpoints(serve) -> None:  # type: ignore[no-untyped-def
         "/state.json",
         "/perf.json",
         "/telemetry.json",
+        "/scan.json",
         "/events",
     ):
         assert get(base + path)[0] == 200, path
@@ -162,7 +163,7 @@ def test_cli_init_and_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert main(["-c", str(tmp_path / "missing.toml"), "status"]) == 2
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert "oma 0.2.0" in capsys.readouterr().out
+    assert "oma 0.3.0" in capsys.readouterr().out
 
 
 def test_archive_rate_is_steady_when_state_updates_slower_than_sampling(tmp_path: Path) -> None:
@@ -178,3 +179,16 @@ def test_archive_rate_is_steady_when_state_updates_slower_than_sampling(tmp_path
         rates.append(tele.sample(now=second + 0.5)["archive"])
     steady = [r for r in rates if r is not None]
     assert steady and all(r == 4_000_000 for r in steady)
+
+
+def test_scan_timer_units(tmp_path: Path) -> None:
+    from offline_model_archive.service import SCAN_SERVICE, SCAN_TIMER, render_scan_units
+
+    units = render_scan_units(tmp_path / "my config.toml", 24)
+    assert (
+        "OnUnitActiveSec=24h" in units[SCAN_TIMER] and f"Unit={SCAN_SERVICE}" in units[SCAN_TIMER]
+    )
+    assert '--config "' in units[SCAN_SERVICE] and units[SCAN_SERVICE].rstrip().endswith(
+        "PYTHONUNBUFFERED=1"
+    )
+    assert "Type=oneshot" in units[SCAN_SERVICE] and " scan" in units[SCAN_SERVICE]

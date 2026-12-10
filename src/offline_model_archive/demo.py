@@ -85,6 +85,30 @@ def demo_state(now: float | None = None) -> dict[str, Any]:
                               "source": "huggingface"}] if status == "downloading" else [],
             "error": None,
         })  # fmt: skip
+    for m in models:
+        m.update(
+            origin="config",
+            upstream=None,
+            provenance={
+                "score": {"value": m["score"], "source": "config file"}
+                if m["score"] is not None
+                else None,
+                "size": {"source": "Hugging Face API", "bytes": m["total_bytes"]},
+                "weights": ["huggingface", "modelscope"],
+            },
+        )
+    models.insert(1, {
+        "id": "lfm3-1.7b", "name": "LFM3-1.7B (Q8_0)", "tier": "t0-edge", "tier_label": DEMO_MODELS[0][3],
+        "min_hw": "≈2 GB RAM/VRAM", "score": 6, "repo": "unsloth/LFM3-1.7B-GGUF", "license": "other",
+        "status": "downloading", "done_bytes": int(0.4 * GB), "total_bytes": int(1.1 * GB), "files_done": 1,
+        "files_total": 2, "speed_bps": 3.0e5, "eta_s": 2300.0, "error": None, "origin": "scan",
+        "upstream": "LiquidAI/LFM3-1.7B",
+        "active_files": [{"path": "LFM3-1.7B-Q8_0.gguf", "phase": "downloading", "done": int(0.4 * GB),
+                          "size": int(1.1 * GB), "source": "huggingface"}],
+        "provenance": {"score": {"value": 6, "source": "OpenRouter (relays Artificial Analysis)",
+                                 "metric_label": "Artificial Analysis Intelligence Index"},
+                       "size": {"source": "Hugging Face API", "bytes": int(1.1 * GB)}, "weights": ["huggingface", "modelscope"]},
+    })  # fmt: skip
     done = sum(m["done_bytes"] for m in models)
     total = sum(m["total_bytes"] for m in models)
     speed = demo_rates(now)["archive"]
@@ -116,4 +140,54 @@ def demo_telemetry(now: float | None = None, window: int = 600) -> dict[str, Any
             "total": int(4.0e12), "used": int(1.79e12), "free": int(2.21e12),
             "archive_bytes": st["done_bytes"], "remaining_bytes": st["total_bytes"] - st["done_bytes"],
         },
+    }  # fmt: skip
+
+
+def demo_scan(now: float | None = None) -> dict[str, Any]:
+    """A representative scan report (values mirror a real scan of the example library)."""
+    now = time.time() if now is None else now
+    or_src = "OpenRouter (relays Artificial Analysis)"
+
+    def cand(
+        name: str,
+        score: float,
+        gb: float | None,
+        decision: str,
+        reason: str,
+        upstream: str,
+        **kw: Any,
+    ) -> dict[str, Any]:
+        row: dict[str, Any] = {
+            "key": name.lower(), "name": name, "upstream": upstream, "score": score, "score_source": or_src,
+            "score_url": "https://openrouter.ai/models", "gb": gb, "decision": decision, "reason": reason,
+            "pts_per_100gb": round(100 * score / gb, 2) if gb else None, "open_weights": {"OpenRouter": True},
+        }  # fmt: skip
+        row.update(kw)
+        return row
+
+    return {
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 3 * 3600)), "epoch": now - 3 * 3600,
+        "duration_s": 412.0, "metric": "aa_intelligence_index", "metric_label": "Artificial Analysis Intelligence Index",
+        "index_version": "v5", "auto_add": True, "interval_hours": 24, "enabled": True,
+        "sources": [
+            {"name": "OpenRouter catalog", "ok": True, "items": 363, "from_cache": False, "error": None, "note": ""},
+            {"name": "Artificial Analysis API", "ok": True, "items": 412, "from_cache": False, "error": None, "note": "index v5"},
+            {"name": "Epoch AI models", "ok": True, "items": 1919, "from_cache": True, "error": None, "note": ""},
+            {"name": "Epoch Capabilities Index", "ok": True, "items": 264, "from_cache": True, "error": None, "note": ""},
+            {"name": "LMArena leaderboard", "ok": True, "items": 427, "from_cache": False, "error": None, "note": ""},
+        ],
+        "frontier": [{"name": n, "score": s, "gb": g} for n, s, g, a in DEMO_PERF if a],
+        "candidates": [
+            cand("LFM3-1.7B", 6, 1.1, "added", "extends the score-per-GB frontier", "LiquidAI/LFM3-1.7B",
+                 repo="unsloth/LFM3-1.7B-GGUF", quant="Q8_0", id="lfm3-1.7b",
+                 checks=[{"source": "ModelScope", "available": True, "matches": True}]),
+            cand("Kimi K3.1 Pro", 47, 1509, "skip", "1509 GB exceeds max_model_gb (700)", "moonshotai/Kimi-K3.1-Pro"),
+            cand("Hy4", 35, None, "skip", "no downloadable build in the preferred formats", "tencent/Hy4"),
+            cand("GLM 5.3", 32, 467.3, "skip", "dominated by archived DeepSeek V4.1 Flash 1017 (32 at 334.8 GB)", "zai-org/GLM-5.3",
+                 repo="unsloth/GLM-5.3-GGUF", quant="UD-Q4_K_XL"),
+            cand("Inkling 2 Mini", 20, 18.3, "skip", "dominated by archived Qwen3.8-27B (20 at 17.7 GB)", "thinkingmachines/Inkling-2-Mini",
+                 repo="unsloth/Inkling-2-Mini-GGUF", quant="UD-Q4_K_XL"),
+        ],
+        "added": ["lfm3-1.7b"],
+        "ollama_checks": [],
     }  # fmt: skip

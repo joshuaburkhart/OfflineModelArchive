@@ -7,6 +7,7 @@ import logging
 import sys
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from offline_model_archive import __version__
 from offline_model_archive.config import Config, ConfigError, default_config_path, load_config
@@ -149,16 +150,87 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if all(r.passed for r in results) else 1
 
 
+def cmd_scan(args: argparse.Namespace) -> int:
+    from offline_model_archive.scan.scanner import run_scan
+
+    cfg = _load(args)
+    if not cfg.paths.available():
+        print(
+            "archive not available (drive unplugged, or run `oma build-manifest` first)",
+            file=sys.stderr,
+        )
+        return 1
+    report = run_scan(cfg, add=False if args.dry_run else None)
+    print_report(report, limit=args.n)
+    return 0
+
+
+def print_report(report: dict[str, Any], limit: int = 15) -> None:
+    print(
+        f"scan {report['time']} · metric: {report['metric_label']} · auto_add={report['auto_add']}"
+    )
+    for s in report["sources"]:
+        state = "ok " if s["ok"] else "-- "
+        extra = s.get("error") or s.get("note") or ""
+        print(
+            f"  {state} {s['name']:<26} {s['items']:>5} items{' (cached)' if s.get('from_cache') else ''}  {extra}"
+        )
+    print(
+        "  archive frontier: "
+        + ", ".join(f"{p['name']} {p['score']:g}@{p['gb']:.0f}GB" for p in report["frontier"])
+    )
+    for c in report["candidates"][:limit]:
+        size = (
+            f"{c['gb']:.1f} GB"
+            if c.get("gb")
+            else (f"≈{c['estimated_gb']:.0f} GB" if c.get("estimated_gb") else "?")
+        )
+        print(
+            f"  {c['decision']:<8} {c['name'][:34]:<34} score {c['score']:>6g}  {size:>9}  {c['reason']}"
+        )
+    if len(report["candidates"]) > limit:
+        print(f"  … {len(report['candidates']) - limit} more (oma discoveries -n 100)")
+
+
+def cmd_discoveries(args: argparse.Namespace) -> int:
+    from offline_model_archive.events import read_json
+    from offline_model_archive.scan.store import report_path
+
+    report = read_json(report_path(_load(args)), None)
+    if not report:
+        print("no scan yet: run `oma scan` (or enable the scan timer with `oma service install`)")
+        return 1
+    print_report(report, limit=args.n)
+    return 0
+
+
+def cmd_ignore(args: argparse.Namespace) -> int:
+    from offline_model_archive.scan.store import load_discovered, save_discovered
+
+    cfg = _load(args)
+    d = load_discovered(cfg)
+    keys = {k.lower() for k in args.keys}
+    if args.command == "ignore":
+        d["ignored"] = sorted(set(d["ignored"]) | keys)
+    else:
+        d["ignored"] = sorted(set(d["ignored"]) - keys)
+    save_discovered(cfg, d)
+    print(f"ok: {args.command} {' '.join(sorted(keys))}")
+    return 0
+
+
 def cmd_service(args: argparse.Namespace) -> int:
     from offline_model_archive import service
     from offline_model_archive.config import find_config
 
     if args.action == "install":
         cfg_path = find_config(args.config).resolve()
-        load_config(cfg_path)  # validate before installing
-        for p in service.install(cfg_path, linger=args.linger):
+        cfg = load_config(cfg_path)  # validate before installing
+        interval = cfg.scan.interval_hours if cfg.scan.enabled else None
+        for p in service.install(cfg_path, linger=args.linger, scan_interval_hours=interval):
             print(f"wrote {p}")
-        print("services enabled: oma (downloader) and oma-dashboard")
+        extra = f", and oma-scan.timer (every {interval:g} h)" if interval else ""
+        print(f"services enabled: oma (downloader), oma-dashboard{extra}")
     elif args.action == "uninstall":
         service.uninstall()
         print("services removed (downloaded files are untouched)")
@@ -232,6 +304,25 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("verify", help="re-check SHA256SUMS of completed models (works offline)")
     s.add_argument("ids", nargs="*", metavar="model-id")
     s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("scan", help="look for new models that improve the score-per-GB frontier")
+    s.add_argument(
+        "--dry-run", action="store_true", help="report only; never add models to the queue"
+    )
+    s.add_argument("-n", type=int, default=15, help="candidates to print")
+    s.set_defaults(func=cmd_scan)
+
+    s = sub.add_parser("discoveries", help="show the latest scan report")
+    s.add_argument("-n", type=int, default=15, help="candidates to print")
+    s.set_defaults(func=cmd_discoveries)
+
+    for name, help_ in [
+        ("ignore", "never suggest or add these candidates (key or upstream repo)"),
+        ("unignore", "allow ignored candidates again"),
+    ]:
+        s = sub.add_parser(name, help=help_)
+        s.add_argument("keys", nargs="+", metavar="candidate")
+        s.set_defaults(func=cmd_ignore)
 
     s = sub.add_parser("service", help="manage systemd user services (Linux)")
     s.add_argument("action", choices=["install", "uninstall", "status"])

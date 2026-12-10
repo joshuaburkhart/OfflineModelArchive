@@ -40,6 +40,59 @@ def run_commands(m: ManifestModel) -> list[str]:
     return [f"llama-server -m {p}{extra} -c 32768 -ngl 99 --jinja" for p in mains]
 
 
+def provenance_markdown(m: ManifestModel) -> str:
+    """Human-readable record of where this model's files, score and size information came from."""
+    p = m.provenance or {}
+    lines = [f"# Provenance: {m.name}", ""]
+    lines.append(
+        f"- Added by: {'automatic scan on ' + str(p.get('discovered')) if m.origin == 'scan' else 'configuration'}"
+    )
+    lines.append(
+        f"- Files: https://huggingface.co/{m.repo} at revision `{m.revision}` ({len(m.files)} files, {m.total_bytes:,} bytes)"
+    )
+    if m.upstream:
+        lines.append(f"- Original model: https://huggingface.co/{m.upstream}")
+    if p.get("weights"):
+        lines.append(
+            f"- Download sources allowed: {', '.join(p['weights'])} (every file verified against the Hugging Face checksum)"
+        )
+    score = p.get("score")
+    if score:
+        lines.append(f"- Score used for selection: {score.get('value')} {score.get('metric_label') or score.get('metric', '')} "
+                     f"from {score.get('source')} {score.get('url', '')}".rstrip())  # fmt: skip
+    if p.get("scores"):
+        lines += [
+            "",
+            "## All scores seen",
+            "",
+            "| Metric | Value | Source | Name at source |",
+            "|---|---|---|---|",
+        ]
+        lines += [
+            f"| {s['metric']} | {s['value']} | [{s['source']}]({s['url']}) | {s['name']} |"
+            for s in p["scores"]
+        ]
+    if p.get("open_weights"):
+        lines += ["", "## Open-weight status", ""]
+        lines += [
+            f"- {src}: {'open' if ok else 'not open'}" for src, ok in p["open_weights"].items()
+        ]
+    size = p.get("size")
+    if size:
+        lines += [
+            "",
+            "## Size",
+            "",
+            f"- {size.get('source')}: {size.get('bytes'):,} bytes ({size.get('url')})",
+        ]
+        for c in p.get("size_checks") or []:
+            got = f"{c['size_bytes']:,} bytes" if c.get("size_bytes") else "not available"
+            lines.append(
+                f"- {c['source']}: {got}{' (matches)' if c.get('matches') else ''} ({c.get('url')})"
+            )
+    return "\n".join(lines) + "\n"
+
+
 def finalize_model(cfg: Config, m: ManifestModel) -> None:
     """Write SHA256SUMS, RUN.md and manifest-entry.json into a completed model folder."""
     d = cfg.paths.model_dir(m.tier, m.id)
@@ -78,6 +131,7 @@ def finalize_model(cfg: Config, m: ManifestModel) -> None:
             "llama.cpp's `convert_hf_to_gguf.py` and `llama-quantize`."
         )
     (d / "RUN.md").write_text("\n".join(run) + "\n")
+    (d / "PROVENANCE.md").write_text(provenance_markdown(m))
     write_json_atomic(d / "manifest-entry.json", m.to_dict())
 
 
@@ -375,6 +429,13 @@ class Manager:
                 for j in active
             ],
             "error": (self.errors.get(m.id) or m.error) if show_error else None,
+            "origin": m.origin,
+            "upstream": m.upstream,
+            "provenance": {
+                "score": (m.provenance or {}).get("score"),
+                "size": (m.provenance or {}).get("size"),
+                "weights": (m.provenance or {}).get("weights"),
+            },
         }  # fmt: skip
 
     def write_state(self, paused_all: bool, paused: set[str], skipped: set[str]) -> dict[str, Any]:

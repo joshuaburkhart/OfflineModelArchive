@@ -47,6 +47,8 @@ class DataProvider(Protocol):
 
     def events(self) -> list[str]: ...
 
+    def scan(self) -> dict[str, Any] | None: ...
+
 
 class LiveProvider:
     def __init__(self, cfg: Config, telemetry: Telemetry | None = None) -> None:
@@ -65,6 +67,14 @@ class LiveProvider:
 
     def events(self) -> list[str]:
         return list(reversed(EventLog(self.cfg.paths.events).tail(40)))
+
+    def scan(self) -> dict[str, Any] | None:
+        from offline_model_archive.scan.store import report_path
+
+        report: dict[str, Any] | None = read_json(report_path(self.cfg), None)
+        if report is not None:
+            report["enabled"] = self.cfg.scan.enabled
+        return report
 
 
 class DemoProvider:
@@ -88,6 +98,11 @@ class DemoProvider:
 
         return DEMO_EVENTS
 
+    def scan(self) -> dict[str, Any] | None:
+        from offline_model_archive.demo import demo_scan
+
+        return demo_scan()
+
 
 def _static(name: str) -> bytes:
     return (
@@ -101,6 +116,7 @@ def render_index(provider: DataProvider) -> bytes:
         "perf": provider.perf(),
         "telemetry": provider.telemetry(),
         "events": provider.events(),
+        "scan": provider.scan(),
     }
     # Inline the first frame so the page is complete on first paint (and for screenshots).
     blob = json.dumps(initial).replace("</", "<\\/")
@@ -146,6 +162,8 @@ def make_handler(provider: DataProvider) -> type[http.server.BaseHTTPRequestHand
                 return self.send_json(provider.perf())
             if path == "/telemetry.json":
                 return self.send_json(provider.telemetry())
+            if path == "/scan.json":
+                return self.send_json(provider.scan())
             if path == "/events":
                 return self.send("\n".join(provider.events()), "text/plain; charset=utf-8")
             return self.send("not found", "text/plain", 404)

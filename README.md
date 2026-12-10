@@ -60,6 +60,9 @@ onto removable drives:
 - **Ready to use offline.** Every model folder gets `SHA256SUMS`, `RUN.md` (llama.cpp command)
   and `manifest-entry.json`. `oma verify` re-checks everything without a network connection.
 - **systemd user services.** Downloads restart automatically after crashes and reboots.
+- **New model scan.** A daily job checks public leaderboards and model hubs for newly released
+  open-weight models. It queues only the ones that beat your archive's score-per-GB frontier,
+  never re-downloads what you have, and records where every score and size came from.
 
 ## Quick start
 
@@ -156,6 +159,57 @@ per byte you carry.
 The example scores are the Artificial Analysis Intelligence Index v5 as of December 2026.
 Rankings change quickly, so check current leaderboards before you build your own list.
 
+## New model scan
+
+New models appear every week, and most of them aren't worth carrying. `oma scan` (run daily by
+`oma service install`) looks for the ones that are. It needs no interaction and never edits your
+config or the source code.
+
+1. **Collect:** read scores, open-weight status and repository ids from several independent
+   sources.
+2. **Place your archive:** put every archived model on a score-versus-size chart and find the
+   *frontier*, the set of models that no other archived model beats on both score and size.
+3. **Measure each new open-weight model:** find a downloadable build (the official repo, or a
+   GGUF from a trusted publisher linked to it on Hugging Face) and measure its exact size.
+4. **Keep only frontier improvements:** a candidate qualifies only if **no archived model is both
+   smaller and at least as good**. That means a better score at some size, or the same score in
+   fewer GB. Everything else is skipped, with the reason recorded.
+5. **Add, within budgets:** qualifying models up to `max_model_gb` that fit your `budget_gb` and
+   free space are queued automatically. They're stored in `_manager/discovered.json`, and the
+   running downloader picks them up within a minute. Anything else becomes a suggestion.
+
+| Need | Sources (all public; only Artificial Analysis needs a free key) |
+|---|---|
+| Score | [Artificial Analysis API](https://artificialanalysis.ai/data-api) · the AA Intelligence Index relayed by the [OpenRouter catalog](https://openrouter.ai/api/v1/models) · [Epoch Capabilities Index](https://epoch.ai/eci) · [LMArena leaderboard dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) |
+| Open weights and repository | OpenRouter `is_open_weight` and `hugging_face_id` · [Epoch AI models](https://epoch.ai/data/ai-models) "Open model weights?" · LMArena `license` · Hugging Face `base_model` links |
+| Download size | Hugging Face API (authoritative, pinned revision) · ModelScope API (cross-check and mirror) · Ollama registry (cross-check for models with an `ollama = "name:tag"` hint) |
+
+The frontier uses one metric (`scan.metric`, the AA Intelligence Index by default), because
+scores on different scales can't be compared. Other scores are recorded alongside it as
+corroboration. For a model to count as open-weight, at least one source must say so and none
+may disagree. A source that fails is reported and skipped; the scan carries on.
+
+**Provenance everywhere:**
+- Each download row on the dashboard shows where its score and size came from (hover the name),
+  and marks models the scan added.
+- The **New model scan** panel shows each source's status, then every candidate with its
+  decision, linked score and size sources, and the reason.
+- Each finished model folder gets a `PROVENANCE.md`: the files and revision, all scores seen and
+  their sources, open-weight verdicts, and the size cross-checks.
+
+![New model scan panel](docs/images/scan.png)
+
+```bash
+oma scan --dry-run        # report only; queue nothing
+oma discoveries           # the latest report
+oma ignore zai-org/GLM-5.3   # never suggest or add this candidate
+```
+
+Configure it in `[scan]` (see the commented template): `metric`, `auto_add`, `max_model_gb`,
+`budget_gb`, `quant_preference`, `publishers`, `licenses`, `sources`, `tier_max_gb`, and an optional
+`ARTIFICIAL_ANALYSIS_API_KEY`. The scan uses an identifying User-Agent, caches responses, honors
+`Retry-After`, and paces requests.
+
 ## How it works
 
 ```
@@ -201,7 +255,10 @@ Archive layout:
 | `oma retry id…` | Clear an error or blocked state |
 | `oma verify [id…]` | Re-hash completed models against `SHA256SUMS` (offline) |
 | `oma plot [-o FILE] [--demo]` | Score-vs-size PNG (needs the `[plot]` extra) |
-| `oma service install\|uninstall\|status [--linger]` | systemd user services `oma` and `oma-dashboard` |
+| `oma scan [--dry-run]` | Look for new models beyond the score-per-GB frontier (run daily by the timer) |
+| `oma discoveries [-n N]` | Show the latest scan report |
+| `oma ignore key…` / `oma unignore key…` | Exclude scan candidates by name key or upstream repo |
+| `oma service install\|uninstall\|status [--linger]` | systemd user services `oma` and `oma-dashboard`, plus the `oma-scan.timer` |
 
 The config is found via `--config`, then `$OMA_CONFIG`, then `./oma.toml`, then
 `~/.config/offline-model-archive/oma.toml`.
@@ -260,6 +317,9 @@ ignored Range headers, 403/404/500 errors, stalls and mirror fallback. See
 
 ## Disclaimer
 
+Scan data comes from [Artificial Analysis](https://artificialanalysis.ai/),
+[OpenRouter](https://openrouter.ai/), [Epoch AI](https://epoch.ai/) (CC BY 4.0) and
+[LMArena](https://lmarena.ai/), and is credited on the dashboard. Follow each provider's terms.
 This tool downloads files that their publishers make available. **Each model has its own
 license, which you are responsible for following**; `oma` saves it next to the weights. Scores
 shown in examples come from third-party leaderboards and are not endorsements. This project is

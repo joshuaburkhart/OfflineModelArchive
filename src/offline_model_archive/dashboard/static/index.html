@@ -92,6 +92,28 @@
       </div>
     </div>
   </section>
+  <section class="card" id="scan-card" aria-label="New model scan">
+    <div class="card-head">
+      <div>
+        <h2 class="title">New model scan</h2>
+        <div class="sub" id="scan-sub">no scan yet</div>
+      </div>
+      <fieldset class="seg" id="scanfilter">
+        <legend class="vh">Candidates to show</legend>
+        <input type="radio" name="scanfilter" id="sf-key" value="key"><label for="sf-key">Added &amp; suggested</label>
+        <input type="radio" name="scanfilter" id="sf-all" value="all"><label for="sf-all">All</label>
+      </fieldset>
+    </div>
+    <ul class="srcs" id="scan-sources" aria-label="Sources"></ul>
+    <div class="scan-wrap" id="scan-table"></div>
+    <p class="credits">Data: <a href="https://artificialanalysis.ai/" rel="noreferrer">Artificial Analysis</a> ·
+      <a href="https://openrouter.ai/models" rel="noreferrer">OpenRouter</a> ·
+      <a href="https://epoch.ai/data/ai-models" rel="noreferrer">Epoch AI</a> (CC BY 4.0) ·
+      <a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" rel="noreferrer">LMArena</a> ·
+      <a href="https://huggingface.co/" rel="noreferrer">Hugging Face</a> ·
+      <a href="https://www.modelscope.cn/" rel="noreferrer">ModelScope</a> ·
+      <a href="https://ollama.com/library" rel="noreferrer">Ollama</a></p>
+  </section>
   <div class="tip" id="tip"></div>
 </div>
 <!--INITIAL_DATA-->

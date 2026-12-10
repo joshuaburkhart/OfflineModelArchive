@@ -7,12 +7,14 @@ const ICON = { downloading: "↓", verifying: "✓?", done: "✓", paused: "❚�
 
 /* ---------------- preferences (persisted in localStorage) ---------------- */
 const boot = window.OMA_PREFS || { KEY: "oma.prefs", saved: {}, urlTheme: null };
-const DEFAULTS = { theme: "system", units: "bytes", hideDone: false, windowS: 300, smooth: 1, hidden: [] };
+const DEFAULTS = { theme: "system", units: "bytes", hideDone: false, windowS: 300, smooth: 1, hidden: [], scanFilter: "key" };
 const prefs = { ...DEFAULTS, ...boot.saved };
 if (![60, 300, 600].includes(+prefs.windowS)) prefs.windowS = DEFAULTS.windowS;
 prefs.smooth = Math.min(15, Math.max(1, +prefs.smooth || 1));
 if (!Array.isArray(prefs.hidden)) prefs.hidden = [];
 let theme = boot.urlTheme || prefs.theme;
+const urlScan = new URLSearchParams(location.search).get("scan");
+if (urlScan === "all" || urlScan === "key") prefs.scanFilter = urlScan; // per-visit override, saved only if changed in the UI
 
 function savePrefs() {
   try { localStorage.setItem(boot.KEY, JSON.stringify(prefs)); } catch (e) { /* storage disabled */ }
@@ -100,9 +102,16 @@ function row(m) {
   const srcs = [...new Set(m.active_files.map((f) => (f.source === "huggingface" ? "HF" : f.source)))].join("+");
   const act = n ? ` · ${n} file${n > 1 ? "s" : ""} ${phases} via ${srcs}` : "";
   const dl = m.status === "downloading";
+  const pv = m.provenance || {};
+  const tip = [`Files: ${m.repo}`, m.upstream ? `Original: ${m.upstream}` : "",
+    pv.score ? `Score: ${pv.score.value} (${pv.score.source})` : "",
+    pv.size ? `Size: ${bytes(pv.size.bytes)} (${pv.size.source})` : "",
+    pv.weights ? `Download sources: ${pv.weights.join(", ")}` : "",
+    m.origin === "scan" ? "Added automatically by the new-model scan" : ""].filter(Boolean).join("\n");
+  const origin = m.origin === "scan" ? ` · <span class="origin">added by scan</span>` : "";
   return `<div class="row"><span class="badge b-${m.status}"><i aria-hidden="true">${ICON[m.status] || ""}</i>${m.status}</span>
-    <div><div class="name" title="${esc(m.repo)}">${esc(m.name)}</div>
-      <div class="meta">${esc(m.min_hw)}${m.score != null ? " · score " + m.score : ""}${act}</div></div>
+    <div><div class="name" title="${esc(tip)}">${esc(m.name)}</div>
+      <div class="meta">${esc(m.min_hw)}${m.score != null ? " · score " + m.score : ""}${origin}${act}</div></div>
     <div><div class="bar ${m.status}"><span style="width:${p}%"></span></div>
       <div class="meta">${p.toFixed(1)}% · ${m.files_done}/${m.files_total} files</div></div>
     <div class="num">${bytes(m.done_bytes)} <span class="dim">/ ${bytes(m.total_bytes)}</span></div>
@@ -355,12 +364,57 @@ function renderDisk(d) {
     (after < 0 ? `<div class="banner crit">✕ Not enough space: the remaining downloads exceed free space by ${bytes(-after)}.</div>` : "");
 }
 
+/* ---------------- new-model scan ---------------- */
+let lastScan = null;
+const DECISION_ICON = { added: "＋", suggest: "★", skip: "–", deferred: "…" };
+function ago(epoch) {
+  const s = Date.now() / 1000 - epoch;
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+}
+function renderScan(r) {
+  lastScan = r;
+  if (!r) {
+    $("#scan-sub").textContent = "No scan yet. Run `oma scan`, or install the daily timer with `oma service install`.";
+    $("#scan-sources").innerHTML = ""; $("#scan-table").innerHTML = ""; return;
+  }
+  const cs = r.candidates || [], n = (d) => cs.filter((c) => c.decision === d).length;
+  const next = r.epoch + r.interval_hours * 3600 - Date.now() / 1000;
+  $("#scan-sub").textContent = `Last scan ${ago(r.epoch)} · ` + (r.enabled === false ? "scanning disabled" : next > 0 ? `next in ~${Math.max(1, Math.round(next / 3600))} h` : "next scan due") +
+    ` · metric: ${r.metric_label}${r.index_version ? " " + r.index_version : ""} · auto-add ${r.auto_add ? "on" : "off"} · ${n("added")} added, ${n("suggest")} suggested, ${cs.length} checked`;
+  $("#scan-sources").innerHTML = (r.sources || []).map((s) => {
+    const cls = s.ok ? "ok" : s.error ? "fail" : "off", mark = s.ok ? "✓" : s.error ? "✕" : "–";
+    const detail = s.ok ? `${s.items} items${s.from_cache ? ", cached" : ""}` : (s.error || s.note || "");
+    return `<li class="${cls}" title="${esc(detail)}"><b aria-hidden="true">${mark}</b> ${esc(s.name)} <span class="dim">${esc(detail.length > 40 ? detail.slice(0, 40) + "…" : detail)}</span></li>`;
+  }).join("");
+  const rows = prefs.scanFilter === "all" ? cs : cs.filter((c) => c.decision === "added" || c.decision === "suggest");
+  if (!rows.length) {
+    $("#scan-table").innerHTML = `<div class="sub">No new model beats the current frontier${cs.length ? ` (${cs.length} checked; choose “All” to see why each was skipped)` : ""}.</div>`;
+    return;
+  }
+  const hf = (repo) => `https://huggingface.co/${repo}`;
+  $("#scan-table").innerHTML = `<table class="scan"><thead><tr><th>Decision</th><th>Model</th><th class="n">Score</th><th class="n">Download</th><th class="n">pts / 100 GB</th><th>Why</th></tr></thead><tbody>` +
+    rows.map((c) => {
+      const checks = (c.checks || []).filter((k) => k.available).map((k) => `${k.source}${k.matches ? " ✓" : ""}`).join(", ");
+      const size = c.gb ? `<a href="${esc(hf(c.repo))}" rel="noreferrer" title="${esc(`${c.repo} · ${c.quant}` + (checks ? ` · also on ${checks}` : ""))}">${bytes(c.gb * 1e9)}</a>` :
+        c.estimated_gb ? `≈${bytes(c.estimated_gb * 1e9)}` : "–";
+      return `<tr><td><span class="badge b-${c.decision}"><i aria-hidden="true">${DECISION_ICON[c.decision] || ""}</i>${c.decision}</span></td>
+        <td><a href="${esc(hf(c.upstream))}" rel="noreferrer">${esc(c.name)}</a></td>
+        <td class="n"><a href="${esc(c.score_url || "#")}" rel="noreferrer" title="${esc(c.score_source)}">${c.score}</a></td>
+        <td class="n">${size}</td><td class="n">${c.pts_per_100gb ?? "–"}</td><td class="why">${esc(c.reason)}</td></tr>`;
+    }).join("") + "</tbody></table>";
+}
+async function pollScan() {
+  if (document.hidden) return;
+  try { const r = await fetch("scan.json"); renderScan(r.ok ? await r.json() : null); } catch (e) { /* keep last */ }
+}
+
 /* ---------------- settings controls ---------------- */
 function bindControls() {
   const check = (name, value) => { const el = document.querySelector(`input[name="${name}"][value="${value}"]`); if (el) el.checked = true; };
   check("theme", theme);
   check("units", prefs.units);
   check("win", String(prefs.windowS));
+  check("scanfilter", prefs.scanFilter);
   $("#hide-done").checked = !!prefs.hideDone;
   $("#smooth").value = prefs.smooth;
   const smoothLabel = () => ($("#smooth-out").textContent = prefs.smooth > 1 ? `${prefs.smooth} s` : "off");
@@ -383,6 +437,9 @@ function bindControls() {
   }));
   document.querySelectorAll('input[name="win"]').forEach((el) => el.addEventListener("change", () => {
     prefs.windowS = +el.value; savePrefs(); redrawNow();
+  }));
+  document.querySelectorAll('input[name="scanfilter"]').forEach((el) => el.addEventListener("change", () => {
+    prefs.scanFilter = el.value; savePrefs(); renderScan(lastScan);
   }));
   $("#hide-done").addEventListener("change", (e) => {
     prefs.hideDone = e.target.checked; savePrefs(); renderState(lastState);
@@ -417,6 +474,7 @@ buildLegend();
 const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent || "{}");
 renderState(initial.state);
 renderPerf(initial.perf);
+renderScan(initial.scan);
 mergeTelemetry(initial.telemetry);
 if (initial.events) $("#events").textContent = initial.events.join("\n").replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  ");
 drawNet(false); // first frame synchronously at the right scale (complete page on first paint)
@@ -424,4 +482,5 @@ startAnimation();
 setTimeout(() => $(".viz-root").classList.add("ready"), 50); // enable transitions after first paint
 setInterval(poll, 2000);
 setInterval(pollNet, 1000);
+setInterval(pollScan, 60000);
 fetch("perf.json").then((r) => r.json()).then(renderPerf).catch(() => {});
