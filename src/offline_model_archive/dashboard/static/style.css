@@ -60,7 +60,7 @@ h1 { font-size: 20px; margin: 0 0 2px; }
 .ready .bar > span { transition: width .6s; }
 .bar.big { height: 16px; border-radius: 8px; }
 .bar.done > span { background: var(--good); }
-.bar.paused > span { background: var(--warning); }
+.bar.paused > span, .bar.retrying > span { background: var(--warning); }
 .bar.error > span, .bar.blocked > span { background: var(--critical); }
 
 .banner { margin-top: 10px; padding: 8px 12px; border-radius: 8px; font-weight: 500; }
@@ -130,7 +130,8 @@ h1 { font-size: 20px; margin: 0 0 2px; }
 .badge i { font-style: normal; }
 .b-downloading, .b-verifying { color: var(--series-1); }
 .b-done { color: var(--good-text); }
-.b-paused, .b-queued { color: var(--warn-text); }
+.b-paused, .b-queued, .b-retrying { color: var(--warn-text); }
+.row .err.soft { color: var(--warn-text); }
 .b-error, .b-blocked { color: var(--crit-text); }
 .b-planned, .b-skipped, .b-needs-review { color: var(--text-secondary); }
 .err { grid-column: 2 / -1; font-size: 11.5px; color: var(--crit-text); margin-top: -4px; }

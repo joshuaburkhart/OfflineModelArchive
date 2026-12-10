@@ -298,7 +298,9 @@ class Manager:
     def schedule(self, c: dict[str, Any], paused: set[str], skipped: set[str]) -> None:
         now = time.time()
         slots = self.a.file_workers - len(self.jobs)
-        for m in self.ordered(c):
+        order = self.ordered(c)
+        rank = {m.id: i for i, m in enumerate(order)}
+        for m in order:
             mid = m.id
             if (
                 mid in paused
@@ -331,6 +333,8 @@ class Manager:
                     except OSError as e:
                         self.events.emit("ERROR", mid, f"finalize failed: {e}")
                 continue
+            if pending and slots <= 0 and self.preempt_for(mid, rank):
+                break  # a slot frees once the paused job stops; schedule again next tick
             if not busy and pending and slots > 0:
                 done_b = sum(on_disk(self.final(m, f.path), f.size)[0] for f in m.files)
                 what = f"resuming at {human(done_b)}" if done_b else "starting"
@@ -350,6 +354,40 @@ class Manager:
                 slots -= 1
             if slots <= 0:
                 break
+
+    def _friendly_error(self, m: ManifestModel, status: str, now: float) -> str | None:
+        err = self.errors.get(m.id) or m.error
+        if status != "retrying" or not err:
+            return err
+        wait = min(
+            (t for (mid, _), t in self.next_try.items() if mid == m.id and t > now), default=now
+        )
+        cause = (
+            "the server closed the connection"
+            if "peer closed" in err or "RemoteProtocol" in err
+            else err
+        )
+        return f"{cause}; partial data kept, resuming in {max(0, int(wait - now))}s"
+
+    def preempt_for(self, mid: str, rank: dict[str, int]) -> bool:
+        """Pause the latest-queued running job so an earlier model can resume.
+
+        Without this, files waiting out a retry backoff lose their slots to later models and
+        nearly finished downloads can wait behind a day-long one. The paused job keeps its
+        ``.part`` file and is not counted as a failure.
+        """
+        victims = [
+            (rank.get(k[0], 10**9), k, j)
+            for k, j in self.jobs.items()
+            if rank.get(k[0], 10**9) > rank[mid] and not j.cancel.is_set()
+        ]
+        if not victims:
+            return False
+        _, (vid, vpath), job = max(victims, key=lambda v: v[0])
+        job.preempted = True
+        job.cancel.set()
+        self.events.emit("INFO", vid, f"{vpath}: paused so {mid} (earlier in the queue) can resume")
+        return True
 
     def tick(self) -> None:
         c = self.control()
@@ -410,6 +448,8 @@ class Manager:
                 if {j.phase for j in active} <= {"verifying", "rehashing"}
                 else "downloading"
             )
+        elif any(self.next_try.get((m.id, f.path), 0) > now for f in m.files):
+            st = "retrying"
         elif done_b:
             st = "queued"
         else:
@@ -417,7 +457,7 @@ class Manager:
         if self.guard and st in ("downloading", "queued"):
             st = "paused"
         left = m.total_bytes - done_b
-        show_error = st in ("error", "blocked", "queued", "downloading", "needs-review")
+        show_error = st in ("error", "blocked", "retrying", "needs-review")
         return {
             "id": m.id, "name": m.name, "tier": m.tier, "tier_label": m.tier_label,
             "min_hw": m.min_hw, "score": m.score, "repo": m.repo, "license": m.license,
@@ -428,7 +468,7 @@ class Manager:
                 {"path": j.f.path, "phase": j.phase, "done": j.done, "size": j.f.size, "source": j.source.name}
                 for j in active
             ],
-            "error": (self.errors.get(m.id) or m.error) if show_error else None,
+            "error": self._friendly_error(m, st, now) if show_error else None,
             "origin": m.origin,
             "upstream": m.upstream,
             "provenance": {

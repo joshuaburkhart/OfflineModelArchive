@@ -139,3 +139,22 @@ def test_session_net_bytes_never_decrease(hub: FakeHub, tmp_path: Path) -> None:
     run_until(mgr, sample)
     assert seen == sorted(seen)
     assert seen[-1] == sum(f.size for f in files)
+
+
+def test_retrying_earlier_model_preempts_later_one(hub: FakeHub, tmp_path: Path) -> None:
+    """Regression: a file waiting out a retry must not lose its slot to later models for good."""
+    early = hub.add("early.gguf", os.urandom(50_000), mode="500")
+    late = [hub.add(f"late{i}.gguf", os.urandom(300_000), mode="slow") for i in range(2)]
+    cfg = make_config(tmp_path / "archive", file_workers=2, backoff_seconds=(1,))
+    write_manifest(cfg, {"a-early": [early], "b-late": late})
+    mgr = Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+    run_until(mgr, lambda: mgr.fails[("a-early", "early.gguf")] >= 1)
+    state = json.loads(mgr.paths.state.read_text())["models"][0]
+    assert state["status"] == "retrying" and "resuming in" in state["error"]
+    hub.blobs["early.gguf"].mode = "ok"
+    run_until(
+        mgr, lambda: len([k for k in mgr.jobs if k[0] == "b-late"]) == 2
+    )  # late took both slots
+    run_until(mgr, lambda: mgr.status.get("a-early") == "done")
+    assert "paused so a-early" in mgr.paths.events.read_text()
+    assert mgr.fails[("b-late", "late0.gguf")] == 0 and mgr.fails[("b-late", "late1.gguf")] == 0

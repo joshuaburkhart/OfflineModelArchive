@@ -2,7 +2,7 @@
 /* Offline model archive dashboard. No build step, no dependencies. */
 
 const $ = (s) => document.querySelector(s);
-const ICON = { downloading: "↓", verifying: "✓?", done: "✓", paused: "❚❚", queued: "…", planned: "○",
+const ICON = { retrying: "↻", downloading: "↓", verifying: "✓?", done: "✓", paused: "❚❚", queued: "…", planned: "○",
   error: "✕", blocked: "⊘", skipped: "–", "needs-review": "?" };
 
 /* ---------------- preferences (persisted in localStorage) ---------------- */
@@ -116,7 +116,7 @@ function row(m) {
       <div class="meta">${p.toFixed(1)}% · ${m.files_done}/${m.files_total} files</div></div>
     <div class="num">${bytes(m.done_bytes)} <span class="dim">/ ${bytes(m.total_bytes)}</span></div>
     <div class="num">${dl ? rate(m.speed_bps) : "–"}</div><div class="num">${dl ? eta(m.eta_s) : "–"}</div>
-    ${m.error ? `<div class="err">✕ ${esc(m.error)}</div>` : ""}</div>`;
+    ${m.error ? `<div class="err${m.status === "retrying" ? " soft" : ""}">${m.status === "retrying" ? "↻" : "✕"} ${esc(m.error)}</div>` : ""}</div>`;
 }
 
 /* ---------------- score vs size scatter (SVG) ---------------- */

@@ -90,6 +90,7 @@ class Job:
         self.mark_t, self.mark_b = time.time(), 0  # stall watchdog checkpoint
         self.mark0: int | None = None  # bytes on disk when the network transfer began
         self.error: str | None = None
+        self.preempted = False  # paused to give the slot to an earlier model (not a failure)
         self.thread: threading.Thread | None = None
 
     def start(self) -> None:
