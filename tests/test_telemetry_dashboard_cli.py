@@ -54,9 +54,14 @@ def test_telemetry_samples(tmp_path: Path) -> None:
     tele = Telemetry(
         paths, net_reader=lambda: next(counters), disk_usage=lambda _p: Usage(1000, 600, 400)
     )
-    write_json_atomic(paths.state, {"net_bytes": 0, "done_bytes": 100, "total_bytes": 300})
+    write_json_atomic(
+        paths.state, {"net_bytes": 0, "updated_epoch": 9.5, "done_bytes": 100, "total_bytes": 300}
+    )
     tele.sample(now=10.0)
-    write_json_atomic(paths.state, {"net_bytes": 1_500, "done_bytes": 200, "total_bytes": 300})
+    write_json_atomic(
+        paths.state,
+        {"net_bytes": 1_500, "updated_epoch": 10.5, "done_bytes": 200, "total_bytes": 300},
+    )
     p = tele.sample(now=11.0)
     assert p == {"t": 11.0, "archive": 1500.0, "rx": 2000.0, "tx": 400.0}
     snap = tele.snapshot()
@@ -140,3 +145,18 @@ def test_cli_init_and_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     with pytest.raises(SystemExit):
         main(["--version"])
     assert "oma 0.1.0" in capsys.readouterr().out
+
+
+def test_archive_rate_is_steady_when_state_updates_slower_than_sampling(tmp_path: Path) -> None:
+    """Regression: state.json is written every 2 s but sampled every 1 s."""
+    paths = ArchivePaths(tmp_path)
+    tele = Telemetry(paths, net_reader=lambda: None, disk_usage=lambda _p: Usage(1, 0, 1))
+    rates = []
+    for second in range(12):
+        written = (second // 2) * 2  # manager writes on even seconds, 4 MB/s
+        write_json_atomic(
+            paths.state, {"net_bytes": written * 4_000_000, "updated_epoch": float(written)}
+        )
+        rates.append(tele.sample(now=second + 0.5)["archive"])
+    steady = [r for r in rates if r is not None]
+    assert steady and all(r == 4_000_000 for r in steady)

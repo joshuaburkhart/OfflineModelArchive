@@ -81,6 +81,15 @@ def finalize_model(cfg: Config, m: ManifestModel) -> None:
     write_json_atomic(d / "manifest-entry.json", m.to_dict())
 
 
+def _net_bytes(j: Job) -> int:
+    """Bytes a job has fetched over the network so far.
+
+    Counted in every phase (not just while downloading) so the session total cannot dip between
+    a job finishing and being reaped into ``net_total``; a dip would look like a counter reset.
+    """
+    return max(0, j.done - j.mark0) if j.mark0 is not None else 0
+
+
 class Manager:
     def __init__(
         self,
@@ -325,7 +334,7 @@ class Manager:
                 b, ok = on_disk(self.final(m, f.path), f.size)
             done_b += b
             nfiles += ok
-        net = sum(j.done - (j.mark0 or 0) for j in active if j.phase == "downloading")
+        net = sum(_net_bytes(j) for j in active)
         s = self.model_samples[m.id]
         s.append((now, self.net_total.get(m.id, 0) + net))
         speed = 0.0
@@ -377,9 +386,7 @@ class Manager:
             self.model_state(m, active.get(m.id, []), now, paused_all, paused, skipped)
             for m in self.models
         ]
-        net = sum(self.net_total.values()) + sum(
-            j.done - (j.mark0 or 0) for j in self.jobs.values() if j.phase == "downloading"
-        )
+        net = sum(self.net_total.values()) + sum(_net_bytes(j) for j in self.jobs.values())
         self.samples.append((now, net))
         speed = 0.0
         if len(self.samples) > 1 and self.samples[-1][0] > self.samples[0][0]:

@@ -71,6 +71,8 @@ class Telemetry:
         self.net_reader, self.disk_usage = net_reader, disk_usage
         self.samples: collections.deque[dict[str, Any]] = collections.deque(maxlen=window)
         self.rates = {"archive": Rate(), "rx": Rate(), "tx": Rate()}
+        self._archive_rate: float | None = None
+        self._state_epoch: float | None = None
         self.disk: dict[str, Any] | None = None
         self.net_available = net_reader() is not None
         self._lock = threading.Lock()
@@ -81,9 +83,19 @@ class Telemetry:
         st = read_json(self.paths.state, {})
         net = self.net_reader()
         archive_bytes = st.get("net_bytes") if isinstance(st.get("net_bytes"), int) else None
+        # The manager rewrites state.json every ~2 s. Time-stamp its counter by when it was
+        # written (not when we sampled it) and hold the rate between writes; otherwise the line
+        # alternates between 0 and double speed.
+        epoch = st.get("updated_epoch")
+        if archive_bytes is None or not isinstance(epoch, (int, float)):
+            self._archive_rate = self.rates["archive"].update(t, None)
+            self._state_epoch = None
+        elif epoch != self._state_epoch:
+            self._state_epoch = epoch
+            self._archive_rate = self.rates["archive"].update(float(epoch), archive_bytes)
         point = {
             "t": round(t, 3),
-            "archive": self.rates["archive"].update(t, archive_bytes),
+            "archive": self._archive_rate,
             "rx": self.rates["rx"].update(t, net[0] if net else None),
             "tx": self.rates["tx"].update(t, net[1] if net else None),
         }

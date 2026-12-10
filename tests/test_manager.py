@@ -124,3 +124,18 @@ def test_run_commands_pick_first_shard_and_projector() -> None:
     assert run_commands(m) == [
         "llama-server -m Q4/x-00001-of-00002.gguf --mmproj mmproj-F16.gguf -c 32768 -ngl 99 --jinja"
     ]
+
+
+def test_session_net_bytes_never_decrease(hub: FakeHub, tmp_path: Path) -> None:
+    """Regression: finished-but-unreaped jobs must stay counted, or speed history spikes."""
+    files = [hub.add(f"f{i}.gguf", os.urandom(40_000 + i)) for i in range(6)]
+    mgr = make(tmp_path, hub, {"m1": files})
+    seen: list[int] = []
+
+    def sample() -> bool:
+        seen.append(json.loads(mgr.paths.state.read_text())["net_bytes"])
+        return mgr.status.get("m1") == "done"
+
+    run_until(mgr, sample)
+    assert seen == sorted(seen)
+    assert seen[-1] == sum(f.size for f in files)
