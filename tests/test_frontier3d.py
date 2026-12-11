@@ -196,3 +196,45 @@ def test_demo_frontier_has_shell_and_proposals() -> None:
         Path(os.devnull + "x") if False else Path("/tmp/oma-demo-frontier.json"), d
     )  # serializable
     assert load_manifest(Path("/nonexistent")) == []
+
+
+def test_approved_removal_stops_downloading_the_replaced_model(
+    hub: FakeHub, tmp_path: Path
+) -> None:
+    cfg = _archive(tmp_path, hub)
+    hub.blobs["model.safetensors"].mode = "slow"  # the master copy is mid-download...
+    hub.blobs["g-Q4_K_M.gguf"].mode = "500"  # ...and its replacement isn't ready yet
+    mgr = Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+    run_until(mgr, lambda: ("master", "model.safetensors") in mgr.jobs)
+    R.approve(cfg, "master->gguf")
+    run_until(mgr, lambda: ("master", "model.safetensors") not in mgr.jobs)
+    for _ in range(10):
+        mgr.tick()
+    assert ("master", "model.safetensors") not in mgr.jobs  # never restarted
+    state = {m["id"]: m for m in json.loads(cfg.paths.state.read_text())["models"]}
+    assert (
+        state["master"]["status"] == "replacing"
+        and "deleted after it is verified" in state["master"]["error"]
+    )
+    assert mgr.fails[("master", "model.safetensors")] == 0  # a deliberate stop, not a failure
+
+
+def test_replacement_download_is_not_cancelled_at_the_storage_limit(
+    hub: FakeHub, tmp_path: Path
+) -> None:
+    cfg = _archive(tmp_path, hub)
+    cfg = replace(cfg, archive=replace(cfg.archive, storage_limit_gb=0.00005))
+    mgr = Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+    hub.blobs["g-Q4_K_M.gguf"].mode = "500"
+    run_until(mgr, lambda: mgr.status.get("master") == "done")
+    hub.blobs["g-Q4_K_M.gguf"].mode = "slow"  # spans many ticks
+    mgr.next_try.clear()
+    R.approve(cfg, "master->gguf")
+    run_until(mgr, lambda: mgr.status.get("gguf") == "done", timeout=30)
+    starts = [
+        line
+        for line in cfg.paths.events.read_text().splitlines()
+        if "START" in line and " gguf " in line
+    ]
+    assert mgr.guard is None or mgr.guard.startswith("storage limit")
+    assert len(starts) <= 2, starts  # started once after approval, not churned every tick

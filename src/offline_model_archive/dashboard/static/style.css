@@ -130,7 +130,7 @@ h1 { font-size: 20px; margin: 0 0 2px; }
 .badge i { font-style: normal; }
 .b-downloading, .b-verifying { color: var(--series-1); }
 .b-done { color: var(--good-text); }
-.b-paused, .b-queued, .b-retrying { color: var(--warn-text); }
+.b-paused, .b-queued, .b-retrying, .b-replacing { color: var(--warn-text); }
 .row .err.soft { color: var(--warn-text); }
 .b-error, .b-blocked { color: var(--crit-text); }
 .b-planned, .b-skipped, .b-needs-review { color: var(--text-secondary); }
