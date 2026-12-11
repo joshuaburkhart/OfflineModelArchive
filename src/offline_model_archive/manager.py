@@ -18,7 +18,7 @@ from offline_model_archive.config import Config
 from offline_model_archive.downloader import CHUNK, Job, on_disk
 from offline_model_archive.events import EventLog, human, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
-from offline_model_archive.scan.replace import apply_approved, replacement_targets
+from offline_model_archive.scan.replace import apply_approved, removal_targets, replacement_targets
 from offline_model_archive.sources import DirectSource, Source, build_sources
 
 log = logging.getLogger(__name__)
@@ -192,6 +192,10 @@ class Manager:
         )
         self.guard: str | None = None
         self.archive_bytes = 0  # bytes on disk for all queued items (updated with the state)
+        self.removing: dict[str, str] = {}  # approved for replacement: model id -> replacing id
+        self.allowed: set[str] = (
+            set()
+        )  # replacement downloads (+ their runtimes) allowed at the limit
         self.stop = threading.Event()
         self.started = time.time()
 
@@ -316,11 +320,15 @@ class Manager:
         now = time.time()
         for key, j in self.jobs.items():
             mid = key[0]
+            at_limit_ok = bool(
+                self.guard and self.guard.startswith("storage limit") and mid in self.allowed
+            )
             if (
                 paused_all
-                or self.guard
+                or (self.guard and not at_limit_ok)
                 or mid in paused
                 or mid in skipped
+                or mid in self.removing  # approved for replacement: stop spending bandwidth on it
                 or self.status.get(mid) in ("blocked", "error")
             ):
                 j.cancel.set()
@@ -335,8 +343,11 @@ class Manager:
                     self.fails[key] += 1
                     self.next_try[key] = now + self.a.backoff_seconds[0]
 
+    def _has_replacements(self) -> bool:
+        return (self.paths.state_dir / "replacements.json").exists()
+
     def apply_replacements(self) -> None:
-        if not (self.paths.state_dir / "replacements.json").exists():
+        if not self._has_replacements():
             return
         removed = apply_approved(self.cfg, self.models)
         if removed:
@@ -361,6 +372,7 @@ class Manager:
                 )
                 or mid in paused
                 or mid in skipped
+                or mid in self.removing
                 or m.status in ("needs-review", "needs-runtime")
                 or self.status.get(mid) in ("blocked", "error", "done")
             ):
@@ -412,6 +424,10 @@ class Manager:
                 break
 
     def _friendly_error(self, m: ManifestModel, status: str, now: float) -> str | None:
+        if status == "replacing":
+            by = self.removing.get(m.id, "")
+            name = next((x.name for x in self.models if x.id == by), by)
+            return f"approved for replacement by {name}; deleted after it is verified"
         err = self.errors.get(m.id) or m.error
         if status != "retrying" or not err:
             return err
@@ -459,10 +475,13 @@ class Manager:
             self.guard = guard
         self.reap()
         self.apply_replacements()
+        self.removing = removal_targets(self.cfg) if self._has_replacements() else {}
+        targets = replacement_targets(self.cfg) if self.removing else set()
+        self.allowed = targets | {r for m in self.models if m.id in targets for r in m.requires}
         self.watchdog(c, paused_all, paused, skipped)
         if not paused_all and (not guard or guard.startswith("storage limit")):
             # At the storage limit only approved replacement downloads may proceed.
-            only = replacement_targets(self.cfg) if guard else None
+            only = self.allowed if guard else None
             self.schedule(c, paused, skipped, only=only)
         self.write_state(paused_all, paused, skipped)
 
@@ -493,6 +512,8 @@ class Manager:
             speed = max(0.0, (s[-1][1] - s[0][1]) / (s[-1][0] - s[0][0]))
         if self.status.get(m.id) == "done" or (m.files and nfiles == len(m.files)):
             st = "done"
+        elif m.id in self.removing:
+            st = "replacing"
         elif m.id in skipped:
             st = "skipped"
         elif self.status.get(m.id) in ("blocked", "error"):
@@ -516,7 +537,14 @@ class Manager:
         if self.guard and st in ("downloading", "queued"):
             st = "paused"
         left = m.total_bytes - done_b
-        show_error = st in ("error", "blocked", "retrying", "needs-review", "needs-runtime")
+        show_error = st in (
+            "error",
+            "blocked",
+            "retrying",
+            "needs-review",
+            "needs-runtime",
+            "replacing",
+        )
         return {
             "id": m.id, "name": m.name, "tier": m.tier, "tier_label": m.tier_label,
             "min_hw": m.min_hw, "score": m.score, "repo": m.repo, "license": m.license,

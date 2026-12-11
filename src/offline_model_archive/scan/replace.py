@@ -268,6 +268,16 @@ def replacement_targets(cfg: Config) -> set[str]:
     return out
 
 
+def removal_targets(cfg: Config) -> dict[str, str]:
+    """Models approved for removal -> the model replacing them. These stop downloading."""
+    out = {}
+    for saved in load_state(cfg)["proposals"].values():
+        if saved.get("status") in ACTIVE:
+            prop = saved["proposal"]
+            out[prop["remove"]["id"]] = saved.get("queued_id") or prop["keep"]["id"]
+    return out
+
+
 def _complete(cfg: Config, m: ManifestModel) -> bool:
     d = cfg.paths.model_dir(m.tier, m.id)
     return (d / "SHA256SUMS").exists() and all(
