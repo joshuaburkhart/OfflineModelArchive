@@ -56,7 +56,11 @@ def spec_from_discovered(d: dict[str, Any], cfg: Config) -> ModelSpec:
 
 
 def effective_models(cfg: Config) -> list[ModelSpec]:
-    """The config's models followed by models the scanner added (config wins on id clashes)."""
+    """The config's models plus models the scanner added (config wins on id clashes).
+
+    Each added model goes right after the last configured model of its own tier, so a small
+    edge model found by the scan isn't queued behind terabytes of server-class models.
+    """
     disc = load_discovered(cfg)
     retired = set(disc["retired"])  # replaced by approval; overrides the config without editing it
     ids = {m.id for m in cfg.models}
@@ -65,4 +69,14 @@ def effective_models(cfg: Config) -> list[ModelSpec]:
         for d in disc["models"]
         if d.get("id") not in ids and d.get("id") not in retired
     ]
-    return [m for m in [*cfg.models, *extra] if m.id not in retired]
+    merged = [m for m in cfg.models if m.id not in retired]
+    tier_rank = {t: i for i, t in enumerate(cfg.tiers)}
+    for spec in extra:
+        rank = tier_rank.get(spec.tier, len(tier_rank))
+        # after the last model whose tier is at or before this one's (runtimes are placed by need)
+        pos = 0
+        for i, m in enumerate(merged):
+            if m.kind != "runtime" and tier_rank.get(m.tier, len(tier_rank)) <= rank:
+                pos = i + 1
+        merged.insert(pos, spec)
+    return merged
