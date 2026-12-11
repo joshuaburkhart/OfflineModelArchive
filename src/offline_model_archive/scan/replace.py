@@ -332,4 +332,33 @@ def apply_approved(cfg: Config, models: list[ManifestModel]) -> list[str]:
         removed.append(prop["remove"]["id"])
     if removed:
         write_json_atomic(state_path(cfg), state)
+        # Drop retired models from the manifest too, so nothing re-reads them back into the queue.
+        from offline_model_archive.manifest import save_manifest
+
+        kept = [m for m in load_manifest(cfg.paths.manifest) if m.id not in removed]
+        save_manifest(cfg.paths.manifest, kept)
     return removed
+
+
+def retired_ids(cfg: Config) -> set[str]:
+    return set(load_discovered(cfg).get("retired", []))
+
+
+def clean_retired(cfg: Config, models: list[ManifestModel]) -> list[ManifestModel]:
+    """Filter retired models out of a loaded manifest and delete any leftover folders of theirs.
+
+    Retired models were approved for deletion; a folder can reappear if an older manifest copy
+    brought one back into the queue before this check existed.
+    """
+    retired = retired_ids(cfg)
+    if not retired:
+        return models
+    for m in models:
+        if m.id in retired:
+            folder = cfg.paths.model_dir(m.tier, m.id)
+            if folder.exists():
+                shutil.rmtree(folder)
+                EventLog(cfg.paths.events).emit(
+                    "REMOVED", m.id, "deleted leftover files of a retired model"
+                )
+    return [m for m in models if m.id not in retired]

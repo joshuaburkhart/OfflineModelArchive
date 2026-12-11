@@ -238,3 +238,28 @@ def test_replacement_download_is_not_cancelled_at_the_storage_limit(
     ]
     assert mgr.guard is None or mgr.guard.startswith("storage limit")
     assert len(starts) <= 2, starts  # started once after approval, not churned every tick
+
+
+def test_removed_models_stay_out_of_the_queue_after_manifest_reloads(
+    hub: FakeHub, tmp_path: Path
+) -> None:
+    """Regression: the manager re-reads the manifest every minute; a retired model must not return."""
+    cfg = _archive(tmp_path, hub)
+    hub.blobs["model.safetensors"].mode = "500"
+    mgr = Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+    run_until(mgr, lambda: mgr.status.get("gguf") == "done")
+    R.approve(cfg, "master->gguf")
+    run_until(mgr, lambda: "master" not in [m.id for m in mgr.models])
+    assert "master" not in [m.id for m in load_manifest(cfg.paths.manifest)]
+    # Simulate an old manifest copy that still lists it, with a leftover partial folder.
+    old = _archive(tmp_path / "old")
+    save_manifest(cfg.paths.manifest, load_manifest(old.paths.manifest))
+    leftover = cfg.paths.model_dir("t0", "master")
+    leftover.mkdir(parents=True, exist_ok=True)
+    (leftover / "model.safetensors.part").write_bytes(b"x" * 100)
+    fresh = Manager(cfg, sources={"huggingface": FakeSource(hub)}, disk_usage=PLENTY)
+    assert [m.id for m in fresh.models] == ["gguf"] and not leftover.exists()
+    hub.blobs["model.safetensors"].mode = "ok"
+    for _ in range(5):
+        fresh.tick()
+    assert not any(k[0] == "master" for k in fresh.jobs)
