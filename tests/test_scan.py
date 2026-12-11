@@ -349,3 +349,21 @@ def test_scan_does_not_add_models_the_archived_runtime_cannot_run(tmp_path: Path
     better = next(c for c in report["candidates"] if c["name"] == "Better Model")
     assert better["decision"] == "suggest" and "newer llama.cpp than b1" in better["reason"]
     assert load_discovered(cfg)["models"] == []
+
+
+def test_discovered_models_are_placed_by_tier_and_controllable(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from offline_model_archive.config import Config
+    from offline_model_archive.scan.store import save_discovered
+
+    cfg = make_config(tmp_path)
+    tiers = {"edge": "Edge", "server": "Server"}
+    specs = (ModelSpec(id="e1", name="E1", tier="edge", repo="o/e1", include=("*",)),
+             ModelSpec(id="s1", name="S1", tier="server", repo="o/s1", include=("*",)))  # fmt: skip
+    cfg = replace(cfg, tiers=tiers, models=specs)
+    save_discovered(cfg, {"models": [{"id": "tiny", "name": "Tiny", "tier": "edge", "repo": "o/t"},
+                                     {"id": "huge", "name": "Huge", "tier": "server", "repo": "o/h"}],
+                          "ignored": [], "retired": []})  # fmt: skip
+    assert [m.id for m in effective_models(cfg)] == ["e1", "tiny", "s1", "huge"]
+    assert isinstance(cfg, Config)

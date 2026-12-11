@@ -100,9 +100,10 @@ def cmd_events(args: argparse.Namespace) -> int:
 
 def cmd_control(args: argparse.Namespace) -> int:
     from offline_model_archive.control import apply
+    from offline_model_archive.scan.store import effective_models
 
     cfg = _load(args)
-    known = {m.id for m in cfg.models}
+    known = {m.id for m in effective_models(cfg)}  # includes models the scan added
     unknown = [i for i in args.ids if i not in known]
     if unknown:
         print(f"unknown model id(s): {', '.join(unknown)}", file=sys.stderr)
