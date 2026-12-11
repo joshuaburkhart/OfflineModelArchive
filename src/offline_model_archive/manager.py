@@ -18,7 +18,12 @@ from offline_model_archive.config import Config
 from offline_model_archive.downloader import CHUNK, Job, on_disk
 from offline_model_archive.events import EventLog, human, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
-from offline_model_archive.scan.replace import apply_approved, removal_targets, replacement_targets
+from offline_model_archive.scan.replace import (
+    apply_approved,
+    clean_retired,
+    removal_targets,
+    replacement_targets,
+)
 from offline_model_archive.sources import DirectSource, Source, build_sources
 
 log = logging.getLogger(__name__)
@@ -177,7 +182,7 @@ class Manager:
         self.sources = sources or build_sources(cfg.archive.mirrors)
         self.disk_usage = disk_usage
         self.events = EventLog(self.paths.events)
-        self.models: list[ManifestModel] = load_manifest(self.paths.manifest)
+        self.models: list[ManifestModel] = self._load_models()
         self.jobs: dict[tuple[str, str], Job] = {}
         self.fails: collections.Counter[tuple[str, str]] = collections.Counter()
         self.next_try: dict[tuple[str, str], float] = {}
@@ -342,6 +347,13 @@ class Manager:
                     j.cancel.set()
                     self.fails[key] += 1
                     self.next_try[key] = now + self.a.backoff_seconds[0]
+
+    def _load_models(self) -> list[ManifestModel]:
+        """The manifest minus retired (replaced) models, whose leftovers are cleaned up."""
+        models = load_manifest(self.paths.manifest)
+        if (self.paths.state_dir / "discovered.json").exists():
+            models = clean_retired(self.cfg, models)
+        return models
 
     def _has_replacements(self) -> bool:
         return (self.paths.state_dir / "replacements.json").exists()
@@ -629,7 +641,7 @@ class Manager:
         last_reload = time.time()
         while not self.stop.is_set():
             if time.time() - last_reload > 60 and self.paths.available():  # pick up manifest edits
-                self.models = load_manifest(self.paths.manifest) or self.models
+                self.models = self._load_models() or self.models
                 last_reload = time.time()
             try:
                 self.tick()
