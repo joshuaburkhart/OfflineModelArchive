@@ -422,12 +422,33 @@ function ago(epoch) {
   const s = Date.now() / 1000 - epoch;
   return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 }
+function fmtCountdown(sec) {
+  if (sec <= 0) return "due now";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+function updateScanLive() {
+  const el = $("#scan-live");
+  if (!el || !lastScan) return;
+  const st = lastScan.live_status || { active: false, phase: "idle" };
+  const nextEpoch = lastScan.next_scan_epoch || (lastScan.epoch + lastScan.interval_hours * 3600);
+  const rem = nextEpoch - Date.now() / 1000;
+  if (st.active) {
+    const pct = st.total > 0 ? ` (${st.done}/${st.total})` : "";
+    const phaseLabel = st.phase === "hardware" ? "Compute hardware" : "LLMs";
+    el.innerHTML = `<span class="badge b-active">Scanning ${phaseLabel}</span> ${esc(st.source || "working…")}${pct}`;
+  } else {
+    el.innerHTML = `<span class="badge b-done">Idle</span> Next scheduled scan in <b>${fmtCountdown(rem)}</b>` +
+      (lastScan.next_scan_at ? ` (${esc(lastScan.next_scan_at.replace("T", " "))})` : "");
+  }
+}
 function renderScan(r) {
   lastScan = r;
   if (!r) {
     $("#scan-sub").textContent = "No scan yet. Run `oma scan`, or install the daily timer with `oma service install`.";
     $("#scan-sources").innerHTML = ""; $("#scan-table").innerHTML = ""; return;
   }
+  updateScanLive();
   const cs = r.candidates || [], n = (d) => cs.filter((c) => c.decision === d).length;
   const next = r.epoch + r.interval_hours * 3600 - Date.now() / 1000;
   $("#scan-sub").textContent = `Last scan ${ago(r.epoch)} · ` + (r.enabled === false ? "scanning disabled" : next > 0 ? `next in ~${Math.max(1, Math.round(next / 3600))} h` : "next scan due") +
@@ -570,5 +591,6 @@ startAnimation();
 setTimeout(() => $(".viz-root").classList.add("ready"), 50); // enable transitions after first paint
 setInterval(poll, 2000);
 setInterval(pollNet, 1000);
-setInterval(pollScan, 60000);
+setInterval(pollScan, 5000);
+setInterval(updateScanLive, 1000);
 setInterval(pollFrontier, 30000);

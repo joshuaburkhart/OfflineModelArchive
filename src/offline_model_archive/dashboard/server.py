@@ -90,11 +90,16 @@ class LiveProvider:
         return replace.reject(self.cfg, proposal_id)
 
     def scan(self) -> dict[str, Any] | None:
-        from offline_model_archive.scan.store import report_path
+        from offline_model_archive.scan.store import next_scan_info, report_path, scan_status_path
 
         report: dict[str, Any] | None = read_json(report_path(self.cfg), None)
         if report is not None:
             report["enabled"] = self.cfg.scan.enabled
+            report["live_status"] = read_json(
+                scan_status_path(self.cfg),
+                {"active": False, "phase": "idle", "source": "", "done": 0, "total": 0},
+            )
+            report.update(next_scan_info(self.cfg, report))
         return report
 
 

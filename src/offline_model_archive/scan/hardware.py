@@ -900,11 +900,22 @@ def run_hardware_scan(cfg: Config, *, probe_urls: bool = True) -> dict[str, Any]
     shell = hw_pareto(systems)
     shell_ids = {s.id for s in shell}
 
+    from offline_model_archive.scan.store import write_scan_status
+
     vendor_status: dict[str, str] = {}
     if probe_urls:
         seen_urls: dict[str, str] = {}
-        for s in systems:
+        unique_vendors = list(dict.fromkeys(s.vendor for s in systems))
+        for idx, s in enumerate(systems, start=1):
             if s.source_url not in seen_urls:
+                write_scan_status(
+                    cfg,
+                    active=True,
+                    phase="hardware",
+                    source=f"{s.vendor} ({s.name})",
+                    done=min(idx, len(unique_vendors)),
+                    total=len(unique_vendors),
+                )
                 seen_urls[s.source_url] = _probe_url(s.source_url)
             vendor_status[s.vendor] = seen_urls[s.source_url]
 

@@ -8,6 +8,9 @@ The user's config file is never edited by the scanner.
 
 from __future__ import annotations
 
+import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,73 @@ def discovered_path(cfg: Config) -> Path:
 
 def report_path(cfg: Config) -> Path:
     return cfg.paths.state_dir / "scan.json"
+
+
+def scan_status_path(cfg: Config) -> Path:
+    return cfg.paths.state_dir / "scan_status.json"
+
+
+def write_scan_status(
+    cfg: Config,
+    *,
+    active: bool,
+    phase: str,
+    source: str = "",
+    done: int = 0,
+    total: int = 0,
+) -> None:
+    """Persist lightweight live scan progress for the dashboard."""
+    if not cfg.paths.available():
+        return
+    write_json_atomic(
+        scan_status_path(cfg),
+        {
+            "active": active,
+            "phase": phase,
+            "source": source,
+            "done": done,
+            "total": total,
+            "updated": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "updated_epoch": time.time(),
+        },
+    )
+
+
+def next_scan_info(cfg: Config, report: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return next scheduled scan epoch/ISO string from systemd oma-scan.timer or interval fallback."""
+    try:
+        out = subprocess.check_output(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "oma-scan.timer",
+                "-p",
+                "NextElapseUSecRealtime",
+                "--value",
+            ],
+            text=True,
+            timeout=2.0,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if out and out != "n/a":
+            # systemd format: "Sun 2026-12-13 10:43:37 HST" -> parse date+time
+            parts = out.split()
+            if len(parts) >= 3:
+                dt = datetime.strptime(f"{parts[1]} {parts[2]}", "%Y-%m-%d %H:%M:%S")
+                return {
+                    "next_scan_epoch": dt.timestamp(),
+                    "next_scan_at": dt.strftime("%Y-%m-%dT%H:%M:%S"),
+                }
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    if report and report.get("epoch"):
+        nxt = float(report["epoch"]) + float(cfg.scan.interval_hours) * 3600.0
+        return {
+            "next_scan_epoch": nxt,
+            "next_scan_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(nxt)),
+        }
+    return {"next_scan_epoch": None, "next_scan_at": None}
 
 
 def load_discovered(cfg: Config) -> dict[str, Any]:
