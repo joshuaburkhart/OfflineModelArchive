@@ -125,6 +125,7 @@ def compute(
     *,
     context_k: int = 8,
     kwh_rate: float = 0.40,
+    weight_mode: str = "anderson",
 ) -> dict[str, Any]:
     """The 3D picture (points, surface, frontier) and replacement proposals with their status."""
     models = models if models is not None else load_manifest(cfg.paths.manifest)
@@ -201,6 +202,7 @@ def compute(
         llm_urls=llm_urls,
         context_k=context_k,
         kwh_rate=kwh_rate,
+        weight_mode=weight_mode,
     )
     hw_payload["scanned_at"] = hw_scanned_at
     return {

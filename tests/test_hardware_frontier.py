@@ -9,6 +9,10 @@ from offline_model_archive.demo import demo_frontier
 from offline_model_archive.scan.frontier import Point3
 from offline_model_archive.scan.hardware import (
     AUTHORITATIVE_CATALOG,
+    _anderson_weights,
+    _cronbach_alpha,
+    _z_to_index,
+    _zscores,
     compute_dual_shell,
     fits_on_hardware,
     hardware_report_path,
@@ -155,3 +159,37 @@ def test_context_scaling_moe_ttft_tco_and_retailer_sources() -> None:
     assert sys_row["hosted_tok_s"] > 0
     assert sys_row["hosted_perf_index"] is not None
     assert sys_row["hosted_api_tier"] == "mid"
+
+
+def test_zscore_stability_anderson_icw_and_cronbach_alpha() -> None:
+    # Z-score standardization has mean 0, SD 1, and zero-variance guard
+    zs = _zscores([10.0, 20.0, 30.0, 40.0])
+    assert abs(sum(zs)) < 1e-9
+    assert _zscores([5.0, 5.0, 5.0]) == [0.0, 0.0, 0.0]
+    assert _z_to_index(0.0) == 50.0
+
+    # Anderson (2008) ICW: two nearly identical (redundant) columns get downweighted vs independent 3rd
+    c1 = _zscores([1.0, 2.0, 3.0, 4.0, 5.0])
+    c2 = _zscores([1.01, 2.02, 2.98, 4.01, 4.99])  # redundant with c1
+    c3 = _zscores([3.0, 1.0, 5.0, 2.0, 4.0])  # independent
+    w = _anderson_weights([c1, c2, c3])
+    assert abs(sum(w) - 1.0) < 1e-3
+    assert w[2] > w[0] and w[2] > w[1]
+
+    # Cronbach's alpha is high for positively correlated components
+    alpha = _cronbach_alpha([c1, c2])
+    assert alpha is not None and alpha > 0.95
+
+    # weight_mode="anderson" vs "manual" both populate diagnostics
+    llms = [
+        Point3("m1", "Model 1", 12.0, 5.0, 7.0),
+        Point3("m2", "Model 2", 24.0, 30.0, 35.0),
+        Point3("m3", "Model 3", 32.0, 90.0, 100.0),
+    ]
+    res_icw = compute_dual_shell(llms, list(AUTHORITATIVE_CATALOG), weight_mode="anderson")
+    res_man = compute_dual_shell(llms, list(AUTHORITATIVE_CATALOG), weight_mode="manual")
+    assert res_icw["index_breakdown"]["weight_mode"] == "anderson"
+    assert res_man["index_breakdown"]["weight_mode"] == "manual"
+    assert res_man["index_breakdown"]["hw_weights"] == [0.5, 0.25, 0.25]
+    assert res_icw["index_breakdown"]["hw_cronbach_alpha"] is not None
+    assert len(res_icw["index_breakdown"]["hw_corr"]) == 3

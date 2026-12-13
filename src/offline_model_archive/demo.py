@@ -204,7 +204,9 @@ def demo_scan(now: float | None = None) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def demo_frontier(*, context_k: int = 8, kwh_rate: float = 0.40) -> dict[str, Any]:
+def demo_frontier(
+    *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
+) -> dict[str, Any]:
     """3D frontier data (score, storage, estimated VRAM) with replacement proposals."""
     from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
     from offline_model_archive.scan.replace import explanation
@@ -267,6 +269,7 @@ def demo_frontier(*, context_k: int = 8, kwh_rate: float = 0.40) -> dict[str, An
         llm_urls=llm_urls,
         context_k=context_k,
         kwh_rate=kwh_rate,
+        weight_mode=weight_mode,
     )
     hw["scanned_at"] = "2026-12-13T00:00:00"
     return {

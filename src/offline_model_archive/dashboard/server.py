@@ -52,7 +52,9 @@ class DataProvider(Protocol):
 
     def scan(self) -> dict[str, Any] | None: ...
 
-    def frontier(self, *, context_k: int = 8, kwh_rate: float = 0.40) -> dict[str, Any] | None: ...
+    def frontier(
+        self, *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
+    ) -> dict[str, Any] | None: ...
 
     def decide(self, proposal_id: str, action: str) -> dict[str, Any]: ...
 
@@ -75,12 +77,16 @@ class LiveProvider:
     def events(self) -> list[str]:
         return list(reversed(EventLog(self.cfg.paths.events).tail(40)))
 
-    def frontier(self, *, context_k: int = 8, kwh_rate: float = 0.40) -> dict[str, Any] | None:
+    def frontier(
+        self, *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
+    ) -> dict[str, Any] | None:
         from offline_model_archive.scan import replace
 
         if not self.cfg.paths.available():
             return None
-        return replace.compute(self.cfg, context_k=context_k, kwh_rate=kwh_rate)
+        return replace.compute(
+            self.cfg, context_k=context_k, kwh_rate=kwh_rate, weight_mode=weight_mode
+        )
 
     def decide(self, proposal_id: str, action: str) -> dict[str, Any]:
         from offline_model_archive.scan import replace
@@ -134,12 +140,14 @@ class DemoProvider:
 
         self._frontier = demo_frontier()
 
-    def frontier(self, *, context_k: int = 8, kwh_rate: float = 0.40) -> dict[str, Any] | None:
+    def frontier(
+        self, *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
+    ) -> dict[str, Any] | None:
         from offline_model_archive.demo import demo_frontier
 
-        if context_k == 8 and abs(kwh_rate - 0.40) < 1e-9:
+        if context_k == 8 and abs(kwh_rate - 0.40) < 1e-9 and weight_mode == "anderson":
             return self._frontier
-        return demo_frontier(context_k=context_k, kwh_rate=kwh_rate)
+        return demo_frontier(context_k=context_k, kwh_rate=kwh_rate, weight_mode=weight_mode)
 
     def decide(self, proposal_id: str, action: str) -> dict[str, Any]:
         for p in self._frontier["proposals"]:
@@ -240,7 +248,10 @@ def make_handler(
                     kwh = float(qs.get("kwh_rate", ["0.40"])[0])
                 except ValueError:
                     kwh = 0.40
-                return self.send_json(provider.frontier(context_k=ctx_k, kwh_rate=kwh))
+                w_mode = qs.get("weight_mode", ["anderson"])[0]
+                return self.send_json(
+                    provider.frontier(context_k=ctx_k, kwh_rate=kwh, weight_mode=w_mode)
+                )
             if path == "/scan.json":
                 return self.send_json(provider.scan())
             if path == "/events":

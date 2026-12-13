@@ -141,7 +141,7 @@ function renderFrontier(d) {
 }
 
 let selectedPairIdx = null;
-let hwCtxK = 8, hwKwhRate = 0.40;
+let hwCtxK = 8, hwKwhRate = 0.40, hwWeightMode = "anderson";
 function renderHardware(hw) {
   const wrap = $("#hw-pairs-wrap"), tbl = $("#hw-pairs-table"), hwTbl = $("#hwtable");
   if (!hw || !hw.systems || !hw.systems.length) {
@@ -250,14 +250,24 @@ function renderRugStrip(strip, color) {
     `<span class="sub" style="font-size:11px">min ${strip.min} · med ${strip.median} · max ${strip.max} ${esc(strip.unit)}</span></div>`;
 }
 
+function renderCorrTable(labels, mat) {
+  if (!labels || !mat || !mat.length) return "";
+  const hdr = `<tr><th></th>${labels.map((l) => `<th>${esc(l)}</th>`).join("")}</tr>`;
+  const rows = mat.map((r, i) => `<tr><th>${esc(labels[i])}</th>${r.map((v) => `<td class="n">${v.toFixed(2)}</td>`).join("")}</tr>`).join("");
+  return `<table class="t" style="max-width:300px;font-size:11px;margin:6px 0">${hdr}${rows}</table>`;
+}
+
 function renderIndicesCard(bd) {
   const el = $("#indices-body");
   if (!el || !bd) return;
+  const alphaBadge = (a) => a != null ? `<span class="badge b-done">Cronbach's α = ${a.toFixed(3)}</span>` : `<span class="badge b-deferred">α: n/a</span>`;
   el.innerHTML =
-    `<div style="margin-bottom:10px"><div class="sub" style="margin-bottom:4px"><b>${esc(bd.llm_formula)}</b></div>` +
-    (bd.llm_strips || []).map((s) => renderRugStrip(s, "var(--series-1)")).join("") + `</div>` +
-    `<div><div class="sub" style="margin-bottom:4px"><b>${esc(bd.hw_formula)}</b></div>` +
-    (bd.hw_strips || []).map((s) => renderRugStrip(s, "var(--good)")).join("") + `</div>`;
+    `<div style="margin-bottom:14px"><div class="sub" style="margin-bottom:4px"><b>${esc(bd.llm_formula)}</b> ${alphaBadge(bd.llm_cronbach_alpha)}</div>` +
+    (bd.llm_strips || []).map((s) => renderRugStrip(s, "var(--series-1)")).join("") +
+    renderCorrTable(bd.llm_corr_labels, bd.llm_corr) + `</div>` +
+    `<div><div class="sub" style="margin-bottom:4px"><b>${esc(bd.hw_formula)}</b> ${alphaBadge(bd.hw_cronbach_alpha)}</div>` +
+    (bd.hw_strips || []).map((s) => renderRugStrip(s, "var(--good)")).join("") +
+    renderCorrTable(bd.hw_corr_labels, bd.hw_corr) + `</div>`;
 }
 
 function highlightRugTicks(itemId) {
@@ -322,7 +332,7 @@ function bindReplacements() {
 async function pollFrontier() {
   if (document.hidden) return;
   try {
-    const r = await fetch(`frontier.json?context_k=${encodeURIComponent(hwCtxK)}&kwh_rate=${encodeURIComponent(hwKwhRate)}`);
+    const r = await fetch(`frontier.json?context_k=${encodeURIComponent(hwCtxK)}&kwh_rate=${encodeURIComponent(hwKwhRate)}&weight_mode=${encodeURIComponent(hwWeightMode)}`);
     const d = r.ok ? await r.json() : null;
     if (d) renderFrontier(d);
   } catch (e) { /* keep last */ }
@@ -653,6 +663,10 @@ const showHwEl = $("#show-hw");
 if (showHwEl) showHwEl.addEventListener("change", () => Frontier3D.setShowHardware(showHwEl.checked));
 const wheelZoomEl = $("#wheel-zoom");
 if (wheelZoomEl) wheelZoomEl.addEventListener("change", () => Frontier3D.setWheelZoom(wheelZoomEl.checked));
+const wModeEl = $("#w-mode");
+if (wModeEl) wModeEl.addEventListener("change", (e) => {
+  if (e.target && e.target.name === "wmode") { hwWeightMode = e.target.value || "anderson"; selectedPairIdx = null; Frontier3D.highlightPair(null); pollFrontier(); }
+});
 const ctxEl = $("#ctx-len");
 if (ctxEl) ctxEl.addEventListener("change", (e) => {
   if (e.target && e.target.name === "ctxlen") { hwCtxK = +e.target.value || 8; selectedPairIdx = null; Frontier3D.highlightPair(null); pollFrontier(); }

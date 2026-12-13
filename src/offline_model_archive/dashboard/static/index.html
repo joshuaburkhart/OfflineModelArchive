@@ -83,6 +83,11 @@
           <div class="sub"><span id="scorelabel">Score</span> · LLM shell rises from floor, Compute Hardware shell descends from ceiling; closest pairs across shells represent highest combined value</div>
         </div>
         <div class="controls">
+          <fieldset class="seg" id="w-mode">
+            <legend class="vh">Index weighting</legend>
+            <input type="radio" name="wmode" id="wm-anderson" value="anderson" checked><label for="wm-anderson" title="Anderson (2008) inverse-covariance weighting">Anderson ICW</label>
+            <input type="radio" name="wmode" id="wm-manual" value="manual"><label for="wm-manual" title="Transparent manual weights">Manual</label>
+          </fieldset>
           <fieldset class="seg" id="ctx-len">
             <legend class="vh">Context length</legend>
             <input type="radio" name="ctxlen" id="ctx-8" value="8" checked><label for="ctx-8">8k</label>

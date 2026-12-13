@@ -695,6 +695,95 @@ def _norm(val: float, lo: float, hi: float) -> float:
     return (val - lo) / (hi - lo) - 0.5
 
 
+VALID_WEIGHT_MODES = ("anderson", "manual")
+
+
+def _zscores(vals: list[float]) -> list[float]:
+    """Kling-Liebman-Katz z-score standardization (mean 0, SD 1, safe zero-variance guard)."""
+    n = len(vals)
+    if n == 0:
+        return []
+    mean = sum(vals) / n
+    var = sum((v - mean) ** 2 for v in vals) / n
+    sd = math.sqrt(var)
+    if sd <= 1e-12:
+        return [0.0 for _ in vals]
+    return [(v - mean) / sd for v in vals]
+
+
+def _z_to_index(z: float) -> float:
+    """Map composite z-score to outlier-resistant 0-100 scale (median/mean=50, 1 SD=15 pts)."""
+    return round(max(0.0, min(100.0, 50.0 + 15.0 * z)), 1)
+
+
+def _corr_matrix(cols: list[list[float]]) -> list[list[float]]:
+    """Pairwise correlation matrix for standardized z-score columns."""
+    k = len(cols)
+    if k == 0 or not cols[0]:
+        return []
+    n = len(cols[0])
+    out: list[list[float]] = []
+    for i in range(k):
+        row: list[float] = []
+        for j in range(k):
+            if i == j:
+                row.append(1.0)
+            else:
+                r = sum(cols[i][m] * cols[j][m] for m in range(n)) / n
+                row.append(round(max(-1.0, min(1.0, r)), 3))
+        out.append(row)
+    return out
+
+
+def _invert_matrix(mat: list[list[float]]) -> list[list[float]]:
+    """Gauss-Jordan inversion for small square matrices."""
+    k = len(mat)
+    aug = [mat[i][:] + [1.0 if i == j else 0.0 for j in range(k)] for i in range(k)]
+    for col in range(k):
+        piv = max(range(col, k), key=lambda r: abs(aug[r][col]))
+        aug[col], aug[piv] = aug[piv], aug[col]
+        diag = aug[col][col]
+        if abs(diag) < 1e-12:
+            diag = 1e-12
+        aug[col] = [x / diag for x in aug[col]]
+        for r in range(k):
+            if r != col:
+                fac = aug[r][col]
+                aug[r] = [aug[r][c] - fac * aug[col][c] for c in range(2 * k)]
+    return [row[k:] for row in aug]
+
+
+def _anderson_weights(cols: list[list[float]], ridge: float = 0.05) -> list[float]:
+    """Anderson (2008) inverse-covariance weighting: proportional to row sums of (Sigma + ridge*I)^-1."""
+    k = len(cols)
+    if k == 0:
+        return []
+    if k == 1 or not cols[0] or len(cols[0]) < 2:
+        return [round(1.0 / k, 4)] * k
+    sigma = _corr_matrix(cols)
+    reg = [[sigma[i][j] + (ridge if i == j else 0.0) for j in range(k)] for i in range(k)]
+    inv = _invert_matrix(reg)
+    raw_w = [max(0.01, sum(inv[i])) for i in range(k)]
+    total = sum(raw_w) or 1.0
+    return [round(w / total, 4) for w in raw_w]
+
+
+def _cronbach_alpha(cols: list[list[float]]) -> float | None:
+    """Cronbach's alpha internal consistency diagnostic across k standardized components."""
+    k = len(cols)
+    if k < 2 or not cols[0] or len(cols[0]) < 2:
+        return None
+    n = len(cols[0])
+    comp_vars = [sum((x - (sum(c) / n)) ** 2 for x in c) / n for c in cols]
+    totals = [sum(cols[j][i] for j in range(k)) for i in range(n)]
+    t_mean = sum(totals) / n
+    t_var = sum((t - t_mean) ** 2 for t in totals) / n
+    if t_var <= 1e-12:
+        return None
+    alpha = (k / (k - 1.0)) * (1.0 - sum(comp_vars) / t_var)
+    return round(alpha, 3)
+
+
 def _minmax_0_100(vals: list[float]) -> list[float]:
     if not vals:
         return []
@@ -851,23 +940,22 @@ def compute_dual_shell(
     llm_urls: dict[str, str] | None = None,
     context_k: int = DEFAULT_CONTEXT_K,
     kwh_rate: float = DEFAULT_KWH_RATE,
+    weight_mode: str = "anderson",
     near_tie_ratio: float = 0.15,
     max_pairs: int = 8,
 ) -> dict[str, Any]:
-    """Build aligned 0-100 dual-shell frontier payload + closest fitting LLM<->hardware pairs.
+    """Build aligned z-score dual-shell frontier payload + closest fitting LLM<->hardware pairs.
 
-    Both shells are oriented in the SAME direction in the unit cube [-0.5, 0.5]^3:
-      - X: LLM log10(required_vram_gb) aligned with Hardware log10(3-yr TCO $) (lower = cheaper/smaller).
-      - Y: Shared log2(VRAM GB): LLM required_vram_gb vs. Hardware usable_vram_gb.
-      - Z: Shared 0-100 upward performance index:
-           * LLM AI Performance Index (60% intelligence, 20% context/KV eff, 20% active-param eff)
-           * Hardware AI Compute Performance Index (50% log10 mem BW, 25% log10 FP16 TFLOPS, 25% log10 GB/s/W)
+    Uses Kling-Liebman-Katz z-score standardization (mapped to 50 + 15*z) with either
+    Anderson (2008) inverse-covariance weighting (``weight_mode="anderson"``) or transparent
+    manual weights (``weight_mode="manual"``). Categorical attributes are strictly excluded.
     """
     ctx_k = context_k if context_k in VALID_CONTEXTS_K else DEFAULT_CONTEXT_K
     rate = max(0.0, float(kwh_rate))
+    w_mode = weight_mode if weight_mode in VALID_WEIGHT_MODES else "anderson"
     urls = llm_urls or {}
 
-    # --- Hardware 0-100 AI Compute Performance Index ---
+    # --- Hardware AI Compute Performance Index (z-score + Anderson ICW / Manual) ---
     shell_hw = hw_pareto(systems)
     shell_hw_ids = {s.id for s in shell_hw}
     hw_decode_log = [math.log10(max(s.mem_bw_gbs, 1.0)) for s in systems]
@@ -875,15 +963,29 @@ def compute_dual_shell(
     hw_energy_raw = [s.mem_bw_gbs / max(s.tdp_w, 1) for s in systems]
     hw_energy_log = [math.log10(max(v, 0.01)) for v in hw_energy_raw]
 
-    hw_decode_n = _minmax_0_100(hw_decode_log)
-    hw_prefill_n = _minmax_0_100(hw_prefill_log)
-    hw_energy_n = _minmax_0_100(hw_energy_log)
+    hw_decode_z = _zscores(hw_decode_log)
+    hw_prefill_z = _zscores(hw_prefill_log)
+    hw_energy_z = _zscores(hw_energy_log)
+    hw_cols = [hw_decode_z, hw_prefill_z, hw_energy_z]
+    hw_manual_w = [0.50, 0.25, 0.25]
+    hw_weights = _anderson_weights(hw_cols) if w_mode == "anderson" else hw_manual_w
+    hw_corr = _corr_matrix(hw_cols)
+    hw_alpha = _cronbach_alpha(hw_cols)
+
+    hw_decode_n = [_z_to_index(z) for z in hw_decode_z]
+    hw_prefill_n = [_z_to_index(z) for z in hw_prefill_z]
+    hw_energy_n = [_z_to_index(z) for z in hw_energy_z]
 
     hw_dicts: list[dict[str, Any]] = []
     hw_index_by_id: dict[str, float] = {}
     hw_tco3_by_id: dict[str, float] = {}
     for i, s in enumerate(systems):
-        c_idx = round(0.50 * hw_decode_n[i] + 0.25 * hw_prefill_n[i] + 0.25 * hw_energy_n[i], 1)
+        z_comp = (
+            hw_weights[0] * hw_decode_z[i]
+            + hw_weights[1] * hw_prefill_z[i]
+            + hw_weights[2] * hw_energy_z[i]
+        )
+        c_idx = _z_to_index(z_comp)
         tco = compute_tco_and_breakeven(s, s.tok_per_s_index, rate)
         tco_mo = float(tco["tco_monthly_usd"] or 0.0)
         tco_3yr = round(tco_mo * 36.0, 0)
@@ -904,8 +1006,12 @@ def compute_dual_shell(
 
     surface = hw_envelope_aligned(hw_dicts) if hw_dicts else {"xs": [], "ys": [], "z": []}
 
-    # --- LLM 0-100 AI Performance Index ---
+    # --- LLM AI Performance Index (z-score + Anderson ICW / Manual) ---
     llm_metrics: list[dict[str, Any]] = []
+    llm_manual_w = [0.60, 0.20, 0.20]
+    llm_weights = llm_manual_w
+    llm_corr: list[list[float]] = []
+    llm_alpha: float | None = None
     if llm_points:
         llm_intel_raw = [p.score for p in llm_points]
         llm_kv_raw: list[float] = []
@@ -921,11 +1027,24 @@ def compute_dual_shell(
             llm_act_raw.append(act_eff)
             llm_act_log.append(math.log10(max(act_eff, 0.01)))
 
-        llm_intel_n = _minmax_0_100(llm_intel_raw)
-        llm_kv_n = _minmax_0_100(llm_kv_raw)
-        llm_act_n = _minmax_0_100(llm_act_log)
+        llm_intel_z = _zscores(llm_intel_raw)
+        llm_kv_z = _zscores(llm_kv_raw)
+        llm_act_z = _zscores(llm_act_log)
+        llm_cols = [llm_intel_z, llm_kv_z, llm_act_z]
+        llm_weights = _anderson_weights(llm_cols) if w_mode == "anderson" else llm_manual_w
+        llm_corr = _corr_matrix(llm_cols)
+        llm_alpha = _cronbach_alpha(llm_cols)
+
+        llm_intel_n = [_z_to_index(z) for z in llm_intel_z]
+        llm_kv_n = [_z_to_index(z) for z in llm_kv_z]
+        llm_act_n = [_z_to_index(z) for z in llm_act_z]
         for i, p in enumerate(llm_points):
-            ai_idx = round(0.60 * llm_intel_n[i] + 0.20 * llm_kv_n[i] + 0.20 * llm_act_n[i], 1)
+            z_comp = (
+                llm_weights[0] * llm_intel_z[i]
+                + llm_weights[1] * llm_kv_z[i]
+                + llm_weights[2] * llm_act_z[i]
+            )
+            ai_idx = _z_to_index(z_comp)
             llm_metrics.append(
                 {
                     "id": p.id,
@@ -946,25 +1065,45 @@ def compute_dual_shell(
         llm_envelope_aligned(llm_metrics) if llm_metrics else {"xs": [], "ys": [], "z": []}
     )
 
+    mode_lbl = "Anderson (2008) ICW" if w_mode == "anderson" else "Manual weights"
     index_breakdown = {
-        "llm_formula": "AI Performance Index = 60% Intelligence + 20% Context/KV Efficiency + 20% Active-Param Efficiency (0–100)",
-        "hw_formula": "AI Compute Performance Index = 50% Decode BW (log10 GB/s) + 25% Prefill (log10 FP16 TFLOPS) + 25% Energy Eff (log10 GB/s/W) (0–100)",
+        "weight_mode": w_mode,
+        "llm_formula": (
+            f"AI Performance Index ({mode_lbl}, z-score 50+15z) = "
+            f"{round(llm_weights[0] * 100)}% Intelligence + "
+            f"{round(llm_weights[1] * 100)}% Context/KV eff + "
+            f"{round(llm_weights[2] * 100)}% Active-param eff"
+        ),
+        "hw_formula": (
+            f"AI Compute Index ({mode_lbl}, z-score 50+15z) = "
+            f"{round(hw_weights[0] * 100)}% Decode BW + "
+            f"{round(hw_weights[1] * 100)}% Prefill FP16 + "
+            f"{round(hw_weights[2] * 100)}% Energy eff"
+        ),
+        "llm_weights": [round(w, 3) for w in llm_weights],
+        "hw_weights": [round(w, 3) for w in hw_weights],
+        "llm_cronbach_alpha": llm_alpha,
+        "hw_cronbach_alpha": hw_alpha,
+        "llm_corr_labels": ["Intel", "KV eff", "Act eff"],
+        "llm_corr": llm_corr,
+        "hw_corr_labels": ["Decode BW", "FP16", "GB/s/W"],
+        "hw_corr": hw_corr,
         "llm_strips": [
             _strip(
                 "llm_intel",
-                "Intelligence (60%)",
+                f"Intelligence ({round(llm_weights[0] * 100)}%)",
                 "pts",
                 [(m["id"], m["name"], m["intel_raw"], m["intel_norm"]) for m in llm_metrics],
             ),
             _strip(
                 "llm_kv",
-                "Context/KV eff (20%)",
+                f"Context/KV eff ({round(llm_weights[1] * 100)}%)",
                 "log2/GB",
                 [(m["id"], m["name"], m["kv_eff_raw"], m["kv_eff_norm"]) for m in llm_metrics],
             ),
             _strip(
                 "llm_act",
-                "Active-param eff (20%)",
+                f"Active-param eff ({round(llm_weights[2] * 100)}%)",
                 "pts/GB",
                 [
                     (m["id"], m["name"], m["active_eff_raw"], m["active_eff_norm"])
@@ -974,14 +1113,14 @@ def compute_dual_shell(
             _strip(
                 "llm_idx",
                 "AI Performance Index",
-                "0–100",
+                "50+15z",
                 [(m["id"], m["name"], m["ai_perf_index"], m["ai_perf_index"]) for m in llm_metrics],
             ),
         ],
         "hw_strips": [
             _strip(
                 "hw_bw",
-                "Decode BW (50%)",
+                f"Decode BW ({round(hw_weights[0] * 100)}%)",
                 "GB/s",
                 [
                     (systems[i].id, systems[i].name, systems[i].mem_bw_gbs, hw_decode_n[i])
@@ -990,7 +1129,7 @@ def compute_dual_shell(
             ),
             _strip(
                 "hw_fp16",
-                "Prefill (25%)",
+                f"Prefill ({round(hw_weights[1] * 100)}%)",
                 "TFLOPS",
                 [
                     (systems[i].id, systems[i].name, systems[i].fp16_tflops, hw_prefill_n[i])
@@ -999,7 +1138,7 @@ def compute_dual_shell(
             ),
             _strip(
                 "hw_eff",
-                "Energy eff (25%)",
+                f"Energy eff ({round(hw_weights[2] * 100)}%)",
                 "GB/s/W",
                 [
                     (systems[i].id, systems[i].name, hw_energy_raw[i], hw_energy_n[i])
@@ -1009,7 +1148,7 @@ def compute_dual_shell(
             _strip(
                 "hw_idx",
                 "AI Compute Index",
-                "0–100",
+                "50+15z",
                 [
                     (
                         systems[i].id,
