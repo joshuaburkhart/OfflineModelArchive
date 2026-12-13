@@ -151,7 +151,10 @@ function renderHardware(hw) {
   }
   if (wrap) wrap.style.display = "";
   const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
-  const pairs = (hw.pairs || []).filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb));
+  const pairs = (hw.pairs || [])
+    .filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb))
+    .sort((a, b) => (b.hw_hosted_perf_index ?? -1) - (a.hw_hosted_perf_index ?? -1) || a.distance - b.distance);
+  hw._sortedPairs = pairs;
   const ties = pairs.filter((p) => p.near_tie).length;
   const ctxLabel = hw.context_k ? `${hw.context_k}k ctx` : `${hwCtxK}k ctx`;
   const kwhLabel = hw.kwh_rate != null ? `$${Number(hw.kwh_rate).toFixed(2)}/kWh` : `$${hwKwhRate.toFixed(2)}/kWh`;
@@ -745,14 +748,16 @@ if (hwPairsTbl) {
     const row = e.target.closest("tr[data-pi]");
     if (!row || !lastFrontier || !lastFrontier.hardware) return;
     const idx = +row.dataset.pi;
+    const list = lastFrontier.hardware._sortedPairs || lastFrontier.hardware.pairs;
     selectedPairIdx = selectedPairIdx === idx ? null : idx;
-    Frontier3D.highlightPair(selectedPairIdx != null ? lastFrontier.hardware.pairs[selectedPairIdx] : null);
+    Frontier3D.highlightPair(selectedPairIdx != null ? list[selectedPairIdx] : null);
     renderHardware(lastFrontier.hardware);
   });
   hwPairsTbl.addEventListener("mouseover", (e) => {
     const row = e.target.closest("tr[data-pi]");
     if (!row || selectedPairIdx != null || !lastFrontier || !lastFrontier.hardware) return;
-    Frontier3D.highlightPair(lastFrontier.hardware.pairs[+row.dataset.pi]);
+    const list = lastFrontier.hardware._sortedPairs || lastFrontier.hardware.pairs;
+    Frontier3D.highlightPair(list[+row.dataset.pi]);
   });
   hwPairsTbl.addEventListener("mouseleave", () => {
     if (selectedPairIdx == null) Frontier3D.highlightPair(null);
