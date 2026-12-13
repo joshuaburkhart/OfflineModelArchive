@@ -141,6 +141,7 @@ function renderFrontier(d) {
 }
 
 let selectedPairIdx = null, showAllPairs = false;
+let pairSortCol = "hw_host_eff_index", pairSortDir = -1;
 let hwCtxK = 8, hwKwhRate = 0.40, hwWeightMode = "anderson";
 function renderHardware(hw) {
   const wrap = $("#hw-pairs-wrap"), tbl = $("#hw-pairs-table"), hwTbl = $("#hwtable");
@@ -151,9 +152,31 @@ function renderHardware(hw) {
   }
   if (wrap) wrap.style.display = "";
   const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
+  const PAIR_COLS = [
+    ["hw_host_eff_index", "Host Eff", "Hosted Performance Index per $100/mo of 3-yr TCO"],
+    ["llm_name", "LLM", ""],
+    ["llm_ai_perf_index", "LLM Idx", ""],
+    ["hw_name", "Compute Hardware", ""],
+    ["hw_compute_perf_index", "Comp Idx", ""],
+    ["hw_hosted_perf_index", "Host Idx", ""],
+    ["hw_price_usd", "Price", ""],
+    ["llm_required_vram_gb", "VRAM (req/usable)", ""],
+    ["est_tok_s", "Decode", ""],
+    ["est_ttft_s", "TTFT", ""],
+    ["tco_monthly_usd", "3yr TCO", ""],
+    ["breakeven_months", "Break-even", ""],
+  ];
+  const cmpPair = (a, b) => {
+    const va = a[pairSortCol], vb = b[pairSortCol];
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === "string" || typeof vb === "string") return pairSortDir * String(va).localeCompare(String(vb));
+    return pairSortDir * (Number(va) - Number(vb));
+  };
   const pairs = (hw.pairs || [])
     .filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb))
-    .sort((a, b) => (b.hw_host_eff_index ?? -1) - (a.hw_host_eff_index ?? -1) || (b.hw_hosted_perf_index ?? -1) - (a.hw_hosted_perf_index ?? -1));
+    .sort((a, b) => cmpPair(a, b) || (b.hw_host_eff_index ?? -1) - (a.hw_host_eff_index ?? -1));
   hw._sortedPairs = pairs;
   const visiblePairs = showAllPairs ? pairs : pairs.slice(0, 10);
   const ties = pairs.filter((p) => p.near_tie).length;
@@ -163,19 +186,23 @@ function renderHardware(hw) {
     ? ` <button type="button" class="btn" id="toggle-all-pairs" style="margin-left:8px;padding:2px 8px;font-size:11.5px">${showAllPairs ? "Show top 10 ▴" : `Show all ${pairs.length} viable pairs ▾`}</button>`
     : "";
   $("#hw-pairs-sub").innerHTML = pairs.length
-    ? `Viable fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · sorted by Host Efficiency Index · ${pairs.length} total viable, ${ties} near-tie${ties === 1 ? "" : "s"})${toggleBtn}`
+    ? `Viable fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · click any header to sort · ${pairs.length} total viable, ${ties} near-tie${ties === 1 ? "" : "s"})${toggleBtn}`
     : `No hardware system fits the currently scored models at ${ctxLabel}.`;
   const tbtn = $("#toggle-all-pairs");
   if (tbtn) tbtn.addEventListener("click", () => { showAllPairs = !showAllPairs; renderHardware(hw); });
-  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>LLM Idx</th><th>Compute Hardware</th><th>Comp Idx</th><th>Host Idx</th><th title="Hosted Performance Index per $100/mo of 3-yr TCO">Host Eff</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>Break-even</th></tr>` +
+  const hdrs = PAIR_COLS.map(([k, lbl, ttl]) => {
+    const arrow = pairSortCol === k ? (pairSortDir < 0 ? " ▼" : " ▲") : "";
+    return `<th data-sort="${k}" style="cursor:pointer;user-select:none"${ttl ? ` title="${esc(ttl)}"` : ""}>${esc(lbl)}${arrow}</th>`;
+  }).join("");
+  tbl.innerHTML = `<tr><th>#</th>${hdrs}</tr>` +
     visiblePairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${i + 1}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
+      `<td><b>${p.hw_host_eff_index ?? "—"}</b></td>` +
       `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
       `<td><b>${p.llm_ai_perf_index ?? "—"}</b></td>` +
       `<td>${link(p.hw_name, p.hw_source_url)}</td>` +
       `<td><b>${p.hw_compute_perf_index ?? "—"}</b></td>` +
       `<td><b>${p.hw_hosted_perf_index ?? "—"}</b></td>` +
-      `<td><b>${p.hw_host_eff_index ?? "—"}</b></td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
       `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb}/${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb})</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
@@ -833,6 +860,16 @@ if (kwhCity) {
 const hwPairsTbl = $("#hw-pairs-table");
 if (hwPairsTbl) {
   hwPairsTbl.addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort]");
+    if (th && lastFrontier && lastFrontier.hardware) {
+      const col = th.dataset.sort;
+      if (pairSortCol === col) pairSortDir = -pairSortDir;
+      else { pairSortCol = col; pairSortDir = col === "llm_name" || col === "hw_name" ? 1 : -1; }
+      selectedPairIdx = null;
+      Frontier3D.highlightPair(null);
+      renderHardware(lastFrontier.hardware);
+      return;
+    }
     const row = e.target.closest("tr[data-pi]");
     if (!row || !lastFrontier || !lastFrontier.hardware) return;
     const idx = +row.dataset.pi;
