@@ -1263,6 +1263,7 @@ def compute_dual_shell(
 
     hw_dicts: list[dict[str, Any]] = []
     hw_index_by_id: dict[str, float] = {}
+    hw_pure_perf_by_id: dict[str, float] = {}
     hw_tco3_by_id: dict[str, float] = {}
     for i, s in enumerate(systems):
         z_comp = (
@@ -1271,10 +1272,12 @@ def compute_dual_shell(
             + hw_weights[2] * hw_energy_z[i]
         )
         c_idx = _z_to_index(z_comp)
+        pure_c_idx = _z_to_index(0.65 * hw_decode_z[i] + 0.35 * hw_prefill_z[i])
         tco = compute_tco_and_breakeven(s, s.tok_per_s_index, rate)
         tco_mo = float(tco["tco_monthly_usd"] or 0.0)
         tco_3yr = round(tco_mo * 36.0, 0)
         hw_index_by_id[s.id] = c_idx
+        hw_pure_perf_by_id[s.id] = pure_c_idx
         hw_tco3_by_id[s.id] = tco_3yr
         hw_dicts.append(
             {
@@ -1284,6 +1287,7 @@ def compute_dual_shell(
                 "tco_3yr_usd": tco_3yr,
                 "gb_per_watt": round(hw_energy_raw[i], 2),
                 "compute_perf_index": c_idx,
+                "pure_compute_perf": pure_c_idx,
                 "on_shell": s.id in shell_hw_ids,
                 "inside_shell": s.id not in shell_hw_ids,
             }
@@ -1613,6 +1617,7 @@ def compute_dual_shell(
                     "hw_fp16_tflops": hw.fp16_tflops,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
                     "hw_compute_perf_index": c_idx,
+                    "hw_pure_compute_perf": hw_pure_perf_by_id[hw.id],
                     "hw_hosted_perf_index": hw_hosted_idx,
                     "hw_host_eff_index": host_eff_idx,
                     "est_tok_s": est_tok_s,

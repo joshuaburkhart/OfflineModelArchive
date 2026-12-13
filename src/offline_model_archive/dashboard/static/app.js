@@ -155,10 +155,9 @@ function renderHardware(hw) {
   const PAIR_COLS = [
     ["hw_host_eff_index", "Host Eff", "Host Efficiency Index: Hosted Performance Index divided by (Monthly 3-yr TCO / $100). Measures hosted LLM performance points delivered per $100/month of amortized hardware + electricity cost."],
     ["llm_name", "LLM", "Archived open-weight language model and its AA Intelligence Index v5 benchmark score. Click the link to open the canonical Hugging Face model page."],
-    ["llm_ai_perf_index", "LLM Idx", "AI Performance Index (50 + 15z): composite z-score combining Intelligence, Context/KV efficiency, and Active-parameter (MoE) efficiency using Anderson ICW or Manual weights."],
+    ["llm_ai_perf_index", "AI Perf", "AI Performance Index (50 + 15z): pure LLM capability combining Intelligence, Context/KV efficiency, and Active-parameter (MoE) efficiency (excludes hardware cost)."],
     ["hw_name", "Compute Hardware", "Authoritative NEW pre-built PC, workstation, or all-in-one computer. Click the link to open the canonical vendor or retailer page."],
-    ["hw_compute_perf_index", "Comp Idx", "AI Compute Performance Index (50 + 15z): composite z-score combining log10 memory bandwidth, log10 FP16/BF16 TFLOPS, and log10 GB/s per watt."],
-    ["hw_hosted_perf_index", "Host Idx", "Hosted Performance Index (0–100): 65% normalized LLM Intelligence + 35% normalized log10 decode tok/s for this specific (LLM, hardware) pair."],
+    ["hw_pure_compute_perf", "Compute Perf", "Computational Performance Index (50 + 15z): pure hardware speed combining 65% log10 memory bandwidth (decode) + 35% log10 FP16/BF16 TFLOPS (prefill), excluding power and price."],
     ["hw_price_usd", "Price", "Upfront retail purchase price (USD) of the NEW pre-built compute system before electricity or amortization."],
     ["llm_required_vram_gb", "VRAM (req/usable)", "Required LLM runtime VRAM (weights + 10% overhead + 1 GB + KV cache at selected context) vs. usable hardware VRAM after OS/driver reserve, plus remaining headroom."],
     ["est_tok_s", "Decode", "Estimated token generation speed (tok/s): effective hardware memory bandwidth divided by active parameter bytes plus KV-cache read bytes per token."],
@@ -201,8 +200,7 @@ function renderHardware(hw) {
       `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
       `<td><b>${p.llm_ai_perf_index ?? "—"}</b></td>` +
       `<td>${link(p.hw_name, p.hw_source_url)}</td>` +
-      `<td><b>${p.hw_compute_perf_index ?? "—"}</b></td>` +
-      `<td><b>${p.hw_hosted_perf_index ?? "—"}</b></td>` +
+      `<td><b>${p.hw_pure_compute_perf ?? "—"}</b></td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
       `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb}/${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb})</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
@@ -845,15 +843,17 @@ if (ctxEl) ctxEl.addEventListener("change", (e) => {
 const kwhEl = $("#kwh-rate"), kwhOut = $("#kwh-out"), kwhCity = $("#kwh-city");
 let kwhTimer = null;
 if (kwhEl) {
-  kwhEl.addEventListener("input", () => {
+  const onKwh = () => {
     const v = parseFloat(kwhEl.value);
     if (Number.isNaN(v)) return;
     hwKwhRate = v;
     if (kwhOut) kwhOut.textContent = `$${v.toFixed(2)}`;
     if (kwhCity) kwhCity.value = "custom";
     clearTimeout(kwhTimer);
-    kwhTimer = setTimeout(() => pollFrontier(), 120);
-  });
+    kwhTimer = setTimeout(() => pollFrontier(), 100);
+  };
+  kwhEl.addEventListener("input", onKwh);
+  kwhEl.addEventListener("change", onKwh);
 }
 if (kwhCity) {
   kwhCity.addEventListener("change", () => {
