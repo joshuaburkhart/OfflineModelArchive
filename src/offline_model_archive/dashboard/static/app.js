@@ -738,11 +738,31 @@ const ctxEl = $("#ctx-len");
 if (ctxEl) ctxEl.addEventListener("change", (e) => {
   if (e.target && e.target.name === "ctxlen") { hwCtxK = +e.target.value || 8; selectedPairIdx = null; Frontier3D.highlightPair(null); pollFrontier(); }
 });
-const kwhEl = $("#kwh-rate");
-if (kwhEl) kwhEl.addEventListener("change", () => {
-  const v = parseFloat(kwhEl.value);
-  if (!Number.isNaN(v) && v >= 0) { hwKwhRate = v; pollFrontier(); }
-});
+const kwhEl = $("#kwh-rate"), kwhOut = $("#kwh-out"), kwhCity = $("#kwh-city");
+let kwhTimer = null;
+if (kwhEl) {
+  kwhEl.addEventListener("input", () => {
+    const v = parseFloat(kwhEl.value);
+    if (Number.isNaN(v)) return;
+    hwKwhRate = v;
+    if (kwhOut) kwhOut.textContent = `$${v.toFixed(2)}`;
+    if (kwhCity) kwhCity.value = "custom";
+    clearTimeout(kwhTimer);
+    kwhTimer = setTimeout(() => pollFrontier(), 120);
+  });
+}
+if (kwhCity) {
+  kwhCity.addEventListener("change", () => {
+    if (kwhCity.value === "custom") return;
+    const v = parseFloat(kwhCity.value);
+    if (Number.isNaN(v)) return;
+    hwKwhRate = v;
+    if (kwhEl) kwhEl.value = v.toFixed(2);
+    if (kwhOut) kwhOut.textContent = `$${v.toFixed(2)}`;
+    clearTimeout(kwhTimer);
+    pollFrontier();
+  });
+}
 const hwPairsTbl = $("#hw-pairs-table");
 if (hwPairsTbl) {
   hwPairsTbl.addEventListener("click", (e) => {
