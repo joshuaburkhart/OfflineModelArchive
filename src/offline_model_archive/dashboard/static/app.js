@@ -153,18 +153,18 @@ function renderHardware(hw) {
   if (wrap) wrap.style.display = "";
   const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
   const PAIR_COLS = [
-    ["hw_host_eff_index", "Host Eff", "Hosted Performance Index per $100/mo of 3-yr TCO"],
-    ["llm_name", "LLM", ""],
-    ["llm_ai_perf_index", "LLM Idx", ""],
-    ["hw_name", "Compute Hardware", ""],
-    ["hw_compute_perf_index", "Comp Idx", ""],
-    ["hw_hosted_perf_index", "Host Idx", ""],
-    ["hw_price_usd", "Price", ""],
-    ["llm_required_vram_gb", "VRAM (req/usable)", ""],
-    ["est_tok_s", "Decode", ""],
-    ["est_ttft_s", "TTFT", ""],
-    ["tco_monthly_usd", "3yr TCO", ""],
-    ["breakeven_months", "Break-even", ""],
+    ["hw_host_eff_index", "Host Eff", "Host Efficiency Index: Hosted Performance Index divided by (Monthly 3-yr TCO / $100). Measures hosted LLM performance points delivered per $100/month of amortized hardware + electricity cost."],
+    ["llm_name", "LLM", "Archived open-weight language model and its AA Intelligence Index v5 benchmark score. Click the link to open the canonical Hugging Face model page."],
+    ["llm_ai_perf_index", "LLM Idx", "AI Performance Index (50 + 15z): composite z-score combining Intelligence, Context/KV efficiency, and Active-parameter (MoE) efficiency using Anderson ICW or Manual weights."],
+    ["hw_name", "Compute Hardware", "Authoritative NEW pre-built PC, workstation, or all-in-one computer. Click the link to open the canonical vendor or retailer page."],
+    ["hw_compute_perf_index", "Comp Idx", "AI Compute Performance Index (50 + 15z): composite z-score combining log10 memory bandwidth, log10 FP16/BF16 TFLOPS, and log10 GB/s per watt."],
+    ["hw_hosted_perf_index", "Host Idx", "Hosted Performance Index (0–100): 65% normalized LLM Intelligence + 35% normalized log10 decode tok/s for this specific (LLM, hardware) pair."],
+    ["hw_price_usd", "Price", "Upfront retail purchase price (USD) of the NEW pre-built compute system before electricity or amortization."],
+    ["llm_required_vram_gb", "VRAM (req/usable)", "Required LLM runtime VRAM (weights + 10% overhead + 1 GB + KV cache at selected context) vs. usable hardware VRAM after OS/driver reserve, plus remaining headroom."],
+    ["est_tok_s", "Decode", "Estimated token generation speed (tok/s): effective hardware memory bandwidth divided by active parameter bytes plus KV-cache read bytes per token."],
+    ["est_ttft_s", "TTFT", "Estimated Time-to-First-Token (seconds) for prompt prefill, derived from hardware FP16/BF16 TFLOPS at 45% MFU and the model's active parameters."],
+    ["tco_monthly_usd", "3yr TCO", "3-year monthly Total Cost of Ownership: Price / 36 months plus monthly electricity (4 h/day active TDP + 20 h/day idle) at your selected $/kWh rate."],
+    ["breakeven_months", "Break-even", "Estimated months for upfront hardware cost to break even against a mid-tier cloud API ($3.00/1M tokens at 50M tok/mo) net of monthly electricity."],
   ];
   const cmpPair = (a, b) => {
     const va = a[pairSortCol], vb = b[pairSortCol];
@@ -194,7 +194,7 @@ function renderHardware(hw) {
     const arrow = pairSortCol === k ? (pairSortDir < 0 ? " ▼" : " ▲") : "";
     return `<th data-sort="${k}" style="cursor:pointer;user-select:none"${ttl ? ` title="${esc(ttl)}"` : ""}>${esc(lbl)}${arrow}</th>`;
   }).join("");
-  tbl.innerHTML = `<tr><th>#</th>${hdrs}</tr>` +
+  tbl.innerHTML = `<tr><th title="Row rank in the current sort order (near-tie badge marks pairs within 15% of the closest 3D shell distance).">#</th>${hdrs}</tr>` +
     visiblePairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${i + 1}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
       `<td><b>${p.hw_host_eff_index ?? "—"}</b></td>` +
@@ -209,7 +209,17 @@ function renderHardware(hw) {
       `<td>${p.est_ttft_s != null ? p.est_ttft_s.toFixed(2) + "s" : "—"}</td>` +
       `<td>${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"}</td>` +
       `<td>${p.breakeven_months != null ? p.breakeven_months.toFixed(1) + " mo" : "—"}</td></tr>`).join("");
-  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Best-Fit Model m*(h)</th><th>Hosted Intel</th><th>Hosted tok/s · TTFT</th><th>Hosted Idx</th><th>3yr TCO</th><th>Tier Break-Even</th></tr>` +
+  hwTbl.innerHTML = `<tr>` +
+    `<th title="Authoritative NEW pre-built PC or workstation model name; click to open vendor/retailer page.">System</th>` +
+    `<th title="Manufacturer or major US retailer selling this NEW system.">Vendor</th>` +
+    `<th title="Upfront retail purchase price in USD.">Price</th>` +
+    `<th title="Usable VRAM/unified memory after OS/driver reserve out of total nominal VRAM (U = unified memory).">VRAM (usable)</th>` +
+    `<th title="Best-fit archived LLM m*(h) maximizing intelligence subject to strict VRAM fit and >=10 tok/s usability floor.">Best-Fit Model m*(h)</th>` +
+    `<th title="AA Intelligence Index v5 benchmark score of the best-fit hosted model m*(h).">Hosted Intel</th>` +
+    `<th title="Estimated decode speed (tok/s) and prefill Time-to-First-Token (s) when running m*(h) on this hardware.">Hosted tok/s · TTFT</th>` +
+    `<th title="Hosted Performance Index (0–100): 65% Hosted Intelligence + 35% log10(Hosted tok/s).">Hosted Idx</th>` +
+    `<th title="3-year monthly Total Cost of Ownership: Price/36 + monthly electricity at your selected $/kWh.">3yr TCO</th>` +
+    `<th title="Months to break even vs. the cloud API tier matching m*(h)'s intelligence (budget $0.60, mid $3.00, frontier $10.00 / 1M tokens).">Tier Break-Even</th></tr>` +
     [...hw.systems].sort((a, b) => (b.hosted_perf_index ?? -1) - (a.hosted_perf_index ?? -1) || a.price_usd - b.price_usd).map((s) =>
       `<tr data-item-id="${esc(s.id)}"><td>${link(s.name, s.source_url || s.url)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
       `<td>${s.usable_vram_gb ?? s.vram_gb}/${s.vram_gb} GB${s.unified_memory ? " (U)" : ""}</td>` +
