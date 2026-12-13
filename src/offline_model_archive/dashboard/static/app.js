@@ -132,14 +132,16 @@ function renderFrontier(d) {
   Frontier3D.setData(d);
   $("#f-unscored").textContent = d.unscored && d.unscored.length ? `not shown (no score yet): ${d.unscored.length} models` : "";
   const status = (p) => (p.kind === "candidate" ? "candidate" : p.kind === "reference" ? "reference" : p.on_shell ? "on the surface" : "inside the shell");
+  const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
   $("#ptable").innerHTML = `<tr><th>Model</th><th>Score</th><th>Storage</th><th>VRAM (est.)</th><th>Where</th></tr>` +
     [...d.points].sort((a, b) => b.score - a.score).map((p) =>
-      `<tr><td>${esc(p.name)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
+      `<tr><td>${link(p.name, p.source_url)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
   renderHardware(d.hardware);
   renderReplacements(d);
 }
 
 let selectedPairIdx = null;
+let hwCtxK = 8, hwKwhRate = 0.40;
 function renderHardware(hw) {
   const wrap = $("#hw-pairs-wrap"), tbl = $("#hw-pairs-table"), hwTbl = $("#hwtable");
   if (!hw || !hw.systems || !hw.systems.length) {
@@ -148,25 +150,31 @@ function renderHardware(hw) {
     return;
   }
   if (wrap) wrap.style.display = "";
+  const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
   const pairs = (hw.pairs || []).filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb));
   const ties = pairs.filter((p) => p.near_tie).length;
+  const ctxLabel = hw.context_k ? `${hw.context_k}k ctx` : `${hwCtxK}k ctx`;
+  const kwhLabel = hw.kwh_rate != null ? `$${Number(hw.kwh_rate).toFixed(2)}/kWh` : `$${hwKwhRate.toFixed(2)}/kWh`;
   $("#hw-pairs-sub").textContent = pairs.length
-    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ties} near-tie${ties === 1 ? "" : "s"} within 15% of best shell distance · hover or click a row to highlight)`
-    : "No hardware system fits the currently scored models.";
-  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM fit (req / usable)</th><th>Est. tok/s</th><th>Shell dist</th></tr>` +
+    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · ${ties} near-tie${ties === 1 ? "" : "s"} · hover/click row to highlight)`
+    : `No hardware system fits the currently scored models at ${ctxLabel}.`;
+  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>$/1M tok</th><th>Break-even</th></tr>` +
     pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${p.rank}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
-      `<td>${esc(p.llm_name)} (${p.llm_score})</td>` +
-      `<td>${esc(p.hw_name)}</td>` +
+      `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
+      `<td>${link(p.hw_name, p.hw_source_url)}</td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
-      `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb} / ${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb} GB)</td>` +
+      `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb}/${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb})</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
-      `<td>${p.distance.toFixed(3)}</td></tr>`).join("");
-  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM</th><th>Mem BW</th><th>tok/s idx</th><th>TDP</th><th>Form / Noise</th><th>Frontier</th></tr>` +
+      `<td>${p.est_ttft_s != null ? p.est_ttft_s.toFixed(2) + "s" : "—"}</td>` +
+      `<td>${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"}</td>` +
+      `<td>${p.usd_per_1m_tokens != null ? "$" + p.usd_per_1m_tokens.toFixed(2) : "—"}</td>` +
+      `<td>${p.breakeven_months != null ? p.breakeven_months.toFixed(1) + " mo" : "—"}</td></tr>`).join("");
+  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Mem BW</th><th>FP16</th><th>TDP / Idle</th><th>3yr TCO</th><th>Frontier</th></tr>` +
     [...hw.systems].sort((a, b) => a.price_usd - b.price_usd).map((s) =>
-      `<tr><td>${esc(s.name)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
-      `<td>${s.vram_gb} GB${s.unified_memory ? " (unified)" : ""}</td><td>${s.mem_bw_gbs} GB/s</td><td>${s.tok_per_s_index}</td>` +
-      `<td>${s.tdp_w} W</td><td>${esc(s.form_factor)} / ${esc(s.noise_class)}</td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
+      `<tr><td>${link(s.name, s.source_url || s.url)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
+      `<td>${s.usable_vram_gb ?? s.vram_gb}/${s.vram_gb} GB${s.unified_memory ? " (U)" : ""}</td><td>${s.mem_bw_gbs} GB/s</td><td>${s.fp16_tflops ?? "—"} TF</td>` +
+      `<td>${s.tdp_w}/${s.idle_w ?? "—"} W</td><td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
 }
 
 function renderReplacements(d) {
@@ -222,7 +230,11 @@ function bindReplacements() {
 }
 async function pollFrontier() {
   if (document.hidden) return;
-  try { const r = await fetch("frontier.json"); const d = r.ok ? await r.json() : null; if (d) renderFrontier(d); } catch (e) { /* keep last */ }
+  try {
+    const r = await fetch(`frontier.json?context_k=${encodeURIComponent(hwCtxK)}&kwh_rate=${encodeURIComponent(hwKwhRate)}`);
+    const d = r.ok ? await r.json() : null;
+    if (d) renderFrontier(d);
+  } catch (e) { /* keep last */ }
 }
 
 /* ---------------- live network chart (canvas, smooth scrolling) ---------------- */
@@ -520,6 +532,15 @@ Frontier3D.attach($("#f3d"), $("#f3tip"));
 Frontier3D.setView(prefs.view3d);
 const showHwEl = $("#show-hw");
 if (showHwEl) showHwEl.addEventListener("change", () => Frontier3D.setShowHardware(showHwEl.checked));
+const ctxEl = $("#ctx-len");
+if (ctxEl) ctxEl.addEventListener("change", (e) => {
+  if (e.target && e.target.name === "ctxlen") { hwCtxK = +e.target.value || 8; selectedPairIdx = null; Frontier3D.highlightPair(null); pollFrontier(); }
+});
+const kwhEl = $("#kwh-rate");
+if (kwhEl) kwhEl.addEventListener("change", () => {
+  const v = parseFloat(kwhEl.value);
+  if (!Number.isNaN(v) && v >= 0) { hwKwhRate = v; pollFrontier(); }
+});
 const hwPairsTbl = $("#hw-pairs-table");
 if (hwPairsTbl) {
   hwPairsTbl.addEventListener("click", (e) => {

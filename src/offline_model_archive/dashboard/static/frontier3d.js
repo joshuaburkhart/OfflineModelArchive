@@ -225,13 +225,15 @@ window.Frontier3D = (() => {
       const { kind, p } = st.hover;
       if (kind === "hw") {
         st.tip.innerHTML = `<b>${esc(p.name)}</b> (${esc(p.vendor)})<br>` +
-          `Price: ${usd(p.price_usd)} · VRAM: ${gb(p.vram_gb)}${p.unified_memory ? " (unified)" : ""}<br>` +
-          `Mem BW: ${p.mem_bw_gbs} GB/s · tok/s idx: ${p.tok_per_s_index}<br>` +
-          `TDP: ${p.tdp_w} W · RAM: ${gb(p.system_ram_gb)} · ${esc(p.form_factor)}/${esc(p.noise_class)}<br>` +
-          `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"} · ${esc(p.availability)}`;
+          `Price: ${usd(p.price_usd)} · Usable VRAM: ${gb(p.usable_vram_gb ?? p.vram_gb)} / ${gb(p.vram_gb)}${p.unified_memory ? " (unified)" : ""}<br>` +
+          `Mem BW: ${p.mem_bw_gbs} GB/s · FP16: ${p.fp16_tflops ?? "—"} TFLOPS · tok/s idx: ${p.tok_per_s_index}<br>` +
+          `TDP: ${p.tdp_w} W (idle ${p.idle_w ?? "—"} W) · 3yr TCO: ${p.tco_monthly_usd ? usd(p.tco_monthly_usd) + "/mo" : "—"}<br>` +
+          `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"} · ${esc(p.availability)}` +
+          (p.source_url ? `<br><span style="opacity:.8">${esc(p.source_url)}</span>` : "");
       } else {
         st.tip.innerHTML = `<b>${esc(p.name)}</b><br>Score: ${p.score}<br>Storage: ${gb(p.storage_gb)}<br>VRAM (est.): ${gb(p.vram_gb)}<br>` +
-          (p.kind === "candidate" ? "Candidate (not archived)" : p.kind === "reference" ? "Reference only" : p.on_shell ? "On the frontier surface" : "Inside the shell");
+          (p.kind === "candidate" ? "Candidate (not archived)" : p.kind === "reference" ? "Reference only" : p.on_shell ? "On the frontier surface" : "Inside the shell") +
+          (p.source_url ? `<br><span style="opacity:.8">${esc(p.source_url)}</span>` : "");
       }
       st.tip.style.display = "block";
       st.tip.style.left = Math.min(st.hover.s[0] + 12, W - 240) + "px"; st.tip.style.top = Math.max(0, st.hover.s[1] - 10) + "px";

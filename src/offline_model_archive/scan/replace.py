@@ -119,7 +119,13 @@ def explanation(a: Point3, b: Point3, b_archived: bool, b_gb_to_download: float)
     )
 
 
-def compute(cfg: Config, models: list[ManifestModel] | None = None) -> dict[str, Any]:
+def compute(
+    cfg: Config,
+    models: list[ManifestModel] | None = None,
+    *,
+    context_k: int = 8,
+    kwh_rate: float = 0.40,
+) -> dict[str, Any]:
     """The 3D picture (points, surface, frontier) and replacement proposals with their status."""
     models = models if models is not None else load_manifest(cfg.paths.manifest)
     report: dict[str, Any] = read_json(report_path(cfg), {})
@@ -167,14 +173,35 @@ def compute(cfg: Config, models: list[ManifestModel] | None = None) -> dict[str,
 
     refs = [Point3("ref:" + r.name, r.name, r.score, r.size_gb, estimate_from_bytes(int(r.size_gb * 1e9)), False, "reference")
             for r in cfg.reference]  # fmt: skip
+    repo_by_id = {m.id: m.repo for m in models if m.repo}
+    cand_repo_by_id = {c.id: (row.get("repo") or row.get("upstream") or "") for c, row in cands}
+
+    def _llm_url(p: Point3) -> str:
+        repo = repo_by_id.get(p.id) or cand_repo_by_id.get(p.id) or ""
+        if repo and "/" in repo:
+            return f"https://huggingface.co/{repo}"
+        return f"https://huggingface.co/models?search={p.name.replace(' ', '+')}"
+
+    llm_urls = {p.id: _llm_url(p) for p in [*archived, *(c for c, _ in cands), *refs]}
     points = [
-        {**p.__dict__, "on_shell": p.id in shell, "inside_shell": p.archived and p.id not in shell}
+        {
+            **p.__dict__,
+            "source_url": llm_urls[p.id],
+            "on_shell": p.id in shell,
+            "inside_shell": p.archived and p.id not in shell,
+        }
         for p in [*archived, *(c for c, _ in cands), *refs]
     ]
     from offline_model_archive.scan.hardware import compute_dual_shell, load_hardware_systems
 
     hw_systems, hw_scanned_at = load_hardware_systems(cfg)
-    hw_payload = compute_dual_shell(archived, hw_systems)
+    hw_payload = compute_dual_shell(
+        archived,
+        hw_systems,
+        llm_urls=llm_urls,
+        context_k=context_k,
+        kwh_rate=kwh_rate,
+    )
     hw_payload["scanned_at"] = hw_scanned_at
     return {
         "metric_label": report.get("metric_label") or cfg.score_label,

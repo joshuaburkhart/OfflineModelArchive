@@ -108,3 +108,42 @@ def test_strict_monotonic_fit_excludes_oversized_and_borderline_llms() -> None:
         assert pair["vram_headroom_gb"] >= 0.0
         assert pair["llm_id"] != "oversized"
         assert not (pair["llm_id"] == "borderline" and pair["hw_id"] == rtx4090.id)
+
+
+def test_context_scaling_moe_ttft_tco_and_retailer_sources() -> None:
+    vendors = {s.vendor for s in AUTHORITATIVE_CATALOG}
+    for required_retailer in (
+        "Costco",
+        "Target",
+        "Walmart",
+        "Amazon",
+        "Newegg",
+        "B&H Photo",
+        "Best Buy",
+    ):
+        assert required_retailer in vendors
+    for s in AUTHORITATIVE_CATALOG:
+        assert s.source_url.startswith("https://")
+        assert s.fp16_tflops > 0
+
+    moe = Point3("qwen4-35b-a3b", "Qwen4-35B-A3B", 25.0, 22.0, 25.0)
+    dense = Point3("dense-35b", "Dense-35B", 25.0, 22.0, 25.0)
+    # Longer context increases required VRAM
+    assert required_vram_gb(dense, context_k=128) > required_vram_gb(dense, context_k=8)
+
+    mac = next(s for s in AUTHORITATIVE_CATALOG if s.id == "apple-mac-studio-m4max-128")
+    res_moe = compute_dual_shell([moe], [mac], context_k=32, kwh_rate=0.40)
+    res_dense = compute_dual_shell([dense], [mac], context_k=32, kwh_rate=0.40)
+    p_moe = res_moe["pairs"][0]
+    p_dense = res_dense["pairs"][0]
+    # MoE divides decode by active params -> faster tok/s than dense of same total size
+    assert p_moe["est_tok_s"] > p_dense["est_tok_s"]
+    assert p_moe["est_ttft_s"] > 0
+    assert p_moe["tco_monthly_usd"] > 0
+    assert p_moe["usd_per_1m_tokens"] > 0
+    assert p_moe["breakeven_months"] is not None
+    assert p_moe["hw_source_url"].startswith("https://")
+
+    # Higher electricity rate raises monthly TCO
+    res_cheap = compute_dual_shell([moe], [mac], context_k=32, kwh_rate=0.10)
+    assert p_moe["tco_monthly_usd"] > res_cheap["pairs"][0]["tco_monthly_usd"]

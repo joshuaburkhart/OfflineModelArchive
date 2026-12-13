@@ -1,19 +1,24 @@
 """Authoritative compute-hardware catalog, periodic scan, 3D efficiency frontier, and LLM pairing.
 
-Maintains a curated catalog of authoritative all-in-one computers and pre-built workstations
-(Apple Mac Mini/Studio, Framework Desktop, NVIDIA DGX Spark, System76, Puget Systems,
-Dell Pro Max, Lenovo ThinkStation, HP Z) with pricing, VRAM/unified memory, memory bandwidth
-(GB/s, the physical decode tok/s driver), derived tokens/sec index, TDP, system RAM, form factor,
-noise class, and availability.
+Maintains a curated catalog of authoritative NEW all-in-one computers, pre-built workstations,
+and retailer gaming/AI PCs (Apple, Framework, NVIDIA, HP, System76, Puget Systems, Dell, Lenovo,
+Costco, Target, Walmart, Amazon, Newegg, B&H Photo, Best Buy) with pricing, VRAM/unified memory,
+memory bandwidth (GB/s), FP16/BF16 TFLOPS, TDP & idle watts, system RAM, form factor, noise class,
+availability, and canonical source_url.
 
-The 3D Compute Hardware Efficiency Frontier is computed over (price_usd, vram_gb, tok_per_s_index)
-and oriented in the shared 3D unit cube opposite the LLM frontier (rising from below) so that the
-closest pairs of points across the two stepped shells represent the highest combined value.
+Supports 4 local-compute value variables:
+  1. Context length (8k / 32k / 128k): dynamically scales KV-cache VRAM (accounting for GQA/MLA)
+     and decode bandwidth penalty, updating fits_on_hardware() and 3D pairs live.
+  2. Prefill TTFT estimate from hardware FP16/BF16 TFLOPS.
+  3. Active vs. total parameters for MoE models (decode tok/s divides by active weight bytes).
+  4. 3-year TCO (36-month amortization + idle/active electricity at configurable $/kWh, default
+     $0.40/kWh for Hawaii) and months-to-break-even vs. mid-tier cloud API.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import time
 import urllib.error
 import urllib.request
@@ -26,10 +31,16 @@ from offline_model_archive.config import Config
 from offline_model_archive.events import EventLog, read_json, write_json_atomic
 from offline_model_archive.scan.frontier import Point3
 
+DEFAULT_CONTEXT_K = 8
+VALID_CONTEXTS_K = (8, 32, 128)
+DEFAULT_KWH_RATE = 0.40  # Hawaii residential/commercial reference ($/kWh)
+MID_TIER_API_PER_1M_USD = 3.00  # Blended mid-tier cloud API cost ($/1M tokens)
+REF_MONTHLY_TOKENS_M = 50.0  # Reference monthly usage (50M tokens/month) for break-even
+
 
 @dataclass(frozen=True)
 class HardwareSystem:
-    """An authoritative pre-built or all-in-one compute system for local LLM inference."""
+    """An authoritative NEW pre-built or all-in-one compute system for local LLM inference."""
 
     id: str
     vendor: str
@@ -37,24 +48,22 @@ class HardwareSystem:
     price_usd: float
     vram_gb: float
     mem_bw_gbs: float
+    fp16_tflops: float
     tok_per_s_index: float
     system_ram_gb: float
     tdp_w: int
+    idle_w: int
     form_factor: str  # mini | compact | desktop | workstation | tower
     noise_class: str  # silent | quiet | moderate | loud
     gpu_or_soc: str
     unified_memory: bool
     availability: str  # in-stock | configure-to-order | preorder
-    url: str
+    source_url: str
+    url: str = ""  # alias kept for backward compatibility
 
 
 def _tok_index(mem_bw_gbs: float, unified_memory: bool) -> float:
-    """Normalized decode tokens/sec index derived from memory bandwidth (GB/s).
-
-    LLM token generation is memory-bandwidth bound: ~0.75-0.85x peak bandwidth efficiency on
-    discrete GPUs and ~0.72x on unified memory, normalized to a 10 GB active-weight reference
-    model (e.g. 14B Q4 or MoE active params).
-    """
+    """Normalized decode tokens/sec index derived from memory bandwidth (GB/s)."""
     eff = 0.72 if unified_memory else 0.80
     return round((mem_bw_gbs * eff) / 10.0, 1)
 
@@ -66,14 +75,16 @@ def _sys(
     price_usd: float,
     vram_gb: float,
     mem_bw_gbs: float,
+    fp16_tflops: float,
     system_ram_gb: float,
     tdp_w: int,
+    idle_w: int,
     form_factor: str,
     noise_class: str,
     gpu_or_soc: str,
     unified_memory: bool,
     availability: str,
-    url: str,
+    source_url: str,
 ) -> HardwareSystem:
     return HardwareSystem(
         id=id,
@@ -82,30 +93,35 @@ def _sys(
         price_usd=price_usd,
         vram_gb=vram_gb,
         mem_bw_gbs=mem_bw_gbs,
+        fp16_tflops=fp16_tflops,
         tok_per_s_index=_tok_index(mem_bw_gbs, unified_memory),
         system_ram_gb=system_ram_gb,
         tdp_w=tdp_w,
+        idle_w=idle_w,
         form_factor=form_factor,
         noise_class=noise_class,
         gpu_or_soc=gpu_or_soc,
         unified_memory=unified_memory,
         availability=availability,
-        url=url,
+        source_url=source_url,
+        url=source_url,
     )
 
 
-# Authoritative pre-built & all-in-one systems spanning edge (16 GB) to server (512 GB).
+# Authoritative NEW pre-built, all-in-one, and major-retailer systems (16 GB -> 512 GB).
 AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
-    # Apple Silicon (unified memory, quiet/silent, high bandwidth per dollar at >=64 GB)
+    # --- Apple Silicon (OEM) ---
     _sys(
         "apple-mac-mini-m4-24",
         "Apple",
         "Mac mini M4 (24 GB)",
         799,
-        18,  # ~75% usable GPU allocation of 24 GB unified
+        18,
         120,
+        4.6,
         24,
         65,
+        7,
         "mini",
         "silent",
         "Apple M4 (10-core GPU)",
@@ -120,8 +136,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         1999,
         48,
         273,
+        9.2,
         64,
         140,
+        10,
         "mini",
         "quiet",
         "Apple M4 Pro (20-core GPU)",
@@ -136,8 +154,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         3499,
         96,
         546,
+        18.4,
         128,
         250,
+        14,
         "compact",
         "quiet",
         "Apple M4 Max (40-core GPU)",
@@ -152,8 +172,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         5599,
         192,
         819,
+        27.2,
         256,
         370,
+        18,
         "compact",
         "quiet",
         "Apple M3 Ultra (80-core GPU)",
@@ -168,8 +190,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         9499,
         384,
         819,
+        27.2,
         512,
         370,
+        20,
         "compact",
         "quiet",
         "Apple M3 Ultra (80-core GPU)",
@@ -177,7 +201,7 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "configure-to-order",
         "https://www.apple.com/mac-studio/",
     ),
-    # Framework Desktop (AMD Strix Halo unified memory)
+    # --- Framework / NVIDIA / HP / Dell / Lenovo / System76 / Puget (OEMs) ---
     _sys(
         "framework-desktop-128",
         "Framework",
@@ -185,8 +209,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         1999,
         96,
         256,
+        25.0,
         128,
         120,
+        18,
         "compact",
         "quiet",
         "AMD Radeon 8060S (Strix Halo)",
@@ -194,16 +220,17 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://frame.work/desktop",
     ),
-    # NVIDIA DGX Spark (GB10 Grace Blackwell)
     _sys(
         "nvidia-dgx-spark-128",
         "NVIDIA",
         "NVIDIA DGX Spark (128 GB)",
         3999,
-        112,
+        96,
         273,
+        125.0,
         128,
         170,
+        20,
         "mini",
         "quiet",
         "NVIDIA GB10 Grace Blackwell",
@@ -211,7 +238,6 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://www.nvidia.com/en-us/products/workstations/dgx-spark/",
     ),
-    # HP Z2 Mini G1a (AMD Strix Halo workstation)
     _sys(
         "hp-z2-mini-g1a-128",
         "HP",
@@ -219,8 +245,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         2699,
         96,
         256,
+        25.0,
         128,
         120,
+        18,
         "mini",
         "quiet",
         "AMD Radeon 8060S (Strix Halo)",
@@ -228,7 +256,6 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://www.hp.com/us-en/workstations/z2-mini-a.html",
     ),
-    # System76 (Linux pre-built desktops & workstations)
     _sys(
         "system76-thelio-rtx5090",
         "System76",
@@ -236,8 +263,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         4199,
         32,
         1792,
+        104.8,
         64,
         575,
+        65,
         "desktop",
         "moderate",
         "NVIDIA RTX 5090 (32 GB)",
@@ -252,8 +281,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         7899,
         64,
         1792,
+        209.6,
         128,
         1150,
+        110,
         "workstation",
         "loud",
         "2× NVIDIA RTX 5090 (64 GB)",
@@ -261,7 +292,6 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "configure-to-order",
         "https://system76.com/desktops/mega",
     ),
-    # Puget Systems (custom pre-built AI workstations)
     _sys(
         "puget-rtx-pro-6000-96",
         "Puget Systems",
@@ -269,8 +299,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         11900,
         96,
         1792,
+        125.0,
         128,
         600,
+        85,
         "workstation",
         "moderate",
         "NVIDIA RTX PRO 6000 Blackwell (96 GB)",
@@ -285,8 +317,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         21500,
         192,
         1792,
+        250.0,
         256,
         1200,
+        140,
         "tower",
         "loud",
         "2× NVIDIA RTX PRO 6000 Blackwell (192 GB)",
@@ -294,16 +328,17 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "configure-to-order",
         "https://www.pugetsystems.com/solutions/ai-and-hpc-workstations/",
     ),
-    # Dell Pro Max / Precision workstations
     _sys(
         "dell-pro-max-gb10-128",
         "Dell",
         "Dell Pro Max with GB10 (128 GB)",
         4199,
-        112,
+        96,
         273,
+        125.0,
         128,
         170,
+        20,
         "mini",
         "quiet",
         "NVIDIA GB10 Grace Blackwell",
@@ -318,8 +353,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         3499,
         24,
         1008,
+        82.6,
         64,
         450,
+        60,
         "workstation",
         "moderate",
         "NVIDIA RTX 4090 (24 GB)",
@@ -327,16 +364,17 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://www.dell.com/en-us/shop/dell-desktop-computers/scr/desktops",
     ),
-    # Lenovo ThinkStation
     _sys(
         "lenovo-thinkstation-pgx-128",
         "Lenovo",
         "Lenovo ThinkStation PGX (128 GB)",
         4099,
-        112,
+        96,
         273,
+        125.0,
         128,
         170,
+        20,
         "mini",
         "quiet",
         "NVIDIA GB10 Grace Blackwell",
@@ -351,8 +389,10 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         2499,
         16,
         960,
+        56.3,
         64,
         360,
+        55,
         "workstation",
         "moderate",
         "NVIDIA RTX 5080 (16 GB)",
@@ -360,11 +400,236 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://www.lenovo.com/us/en/workstations/",
     ),
+    # --- Major Retailer Pre-Built Gaming & AI PCs (NEW hardware only) ---
+    _sys(
+        "costco-msi-aegis-rtx5080-16",
+        "Costco",
+        "MSI Aegis ZS2 Gaming Desktop (RTX 5080 16 GB)",
+        2199,
+        16,
+        960,
+        56.3,
+        32,
+        420,
+        55,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5080 (16 GB)",
+        False,
+        "in-stock",
+        "https://www.costco.com/gaming-computers.html",
+    ),
+    _sys(
+        "bestbuy-cyberpowerpc-rtx5090-32",
+        "Best Buy",
+        "CyberPowerPC Gamer Supreme (RTX 5090 32 GB)",
+        3699,
+        32,
+        1792,
+        104.8,
+        64,
+        600,
+        65,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5090 (32 GB)",
+        False,
+        "in-stock",
+        "https://www.bestbuy.com/site/pc-gaming/gaming-desktops/pcmcat287600050002.c",
+    ),
+    _sys(
+        "newegg-abs-eurus-rtx5080-16",
+        "Newegg",
+        "ABS Eurus Aqua Gaming PC (RTX 5080 16 GB)",
+        2299,
+        16,
+        960,
+        56.3,
+        32,
+        400,
+        55,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5080 (16 GB)",
+        False,
+        "in-stock",
+        "https://www.newegg.com/Gaming-Desktops/SubCategory/ID-3742",
+    ),
+    _sys(
+        "bhphoto-asus-rog-rtx5090-32",
+        "B&H Photo",
+        "ASUS ROG G700 Gaming Desktop (RTX 5090 32 GB)",
+        3899,
+        32,
+        1792,
+        104.8,
+        64,
+        600,
+        65,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5090 (32 GB)",
+        False,
+        "in-stock",
+        "https://www.bhphotovideo.com/c/buy/gaming-desktop-computers/ci/34973",
+    ),
+    _sys(
+        "amazon-ibuypower-y60-rtx5070ti-16",
+        "Amazon",
+        "iBUYPOWER Y60 Gaming PC (RTX 5070 Ti 16 GB)",
+        1799,
+        16,
+        896,
+        43.9,
+        32,
+        350,
+        50,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5070 Ti (16 GB)",
+        False,
+        "in-stock",
+        "https://www.amazon.com/s?k=rtx+5070+ti+gaming+pc",
+    ),
+    _sys(
+        "walmart-skytech-prism-rtx5070ti-16",
+        "Walmart",
+        "Skytech Prism Gaming PC (RTX 5070 Ti 16 GB)",
+        1749,
+        16,
+        896,
+        43.9,
+        32,
+        350,
+        50,
+        "tower",
+        "moderate",
+        "NVIDIA RTX 5070 Ti (16 GB)",
+        False,
+        "in-stock",
+        "https://www.walmart.com/browse/electronics/gaming-desktops/3944_3951_7052607_1849032",
+    ),
+    _sys(
+        "target-ibuypower-slate-rtx5060ti-16",
+        "Target",
+        "iBUYPOWER Slate Gaming PC (RTX 5060 Ti 16 GB)",
+        1299,
+        16,
+        448,
+        23.7,
+        32,
+        250,
+        45,
+        "tower",
+        "quiet",
+        "NVIDIA RTX 5060 Ti (16 GB)",
+        False,
+        "in-stock",
+        "https://www.target.com/c/gaming-desktops-computers-office-electronics/-/N-5xt78",
+    ),
 )
 
 
 def hardware_report_path(cfg: Config) -> Path:
     return cfg.paths.state_dir / "hardware_scan.json"
+
+
+# ---------------- Model architecture & KV-cache / MoE helpers ----------------
+def infer_model_arch(llm: Point3) -> dict[str, float]:
+    """Infer (total_params_b, active_params_b, kv_gb_per_8k) for an LLM from its id/name/size.
+
+    - Recognizes explicit MoE tags like ``15B-A2.5B`` or ``35B-A3B`` and known MoE/MLA families
+      (DeepSeek MLA, Qwen/MiniMax/Ling/Ergo MoE).
+    - ``kv_gb_per_8k`` reflects GQA/MLA compression (DeepSeek MLA ~0.05x, GQA ~0.25x).
+    """
+    text = f"{llm.id} {llm.name}".lower()
+    # Explicit MoE pattern: e.g. "35b-a3b", "15b-a2.5b"
+    m_moe = re.search(r"(\d+(?:\.\d+)?)b[-_ ]+a(\d+(?:\.\d+)?)b", text)
+    if m_moe:
+        total_b = float(m_moe.group(1))
+        active_b = float(m_moe.group(2))
+        kv_per_8k = round(max(0.25, active_b * 0.045), 2)
+        return {"total_params_b": total_b, "active_params_b": active_b, "kv_gb_per_8k": kv_per_8k}
+
+    # Known MLA / MoE families without explicit -AxB suffix in name
+    if "deepseek" in text:
+        total_b = max(llm.storage_gb * 1.9, 100.0)
+        active_b = round(total_b * 0.06, 1)  # DeepSeek MoE ~6% active, MLA tiny KV cache
+        return {
+            "total_params_b": round(total_b, 1),
+            "active_params_b": active_b,
+            "kv_gb_per_8k": 0.35,
+        }
+    if any(k in text for k in ("minimax", "ling", "flash-next", "ergo", "mimo")):
+        total_b = max(llm.storage_gb * 1.6, 40.0)
+        active_b = round(total_b * 0.12, 1)  # Sparse MoE ~12% active
+        return {
+            "total_params_b": round(total_b, 1),
+            "active_params_b": active_b,
+            "kv_gb_per_8k": round(max(0.5, active_b * 0.04), 2),
+        }
+
+    # Dense model: extract parameter count if present, else estimate from storage_gb (~0.65 GB/B at Q4-Q5)
+    m_dense = re.search(r"(\d+(?:\.\d+)?)b\b", text)
+    total_b = float(m_dense.group(1)) if m_dense else round(max(1.0, llm.storage_gb / 0.65), 1)
+    kv_per_8k = round(max(0.2, total_b * 0.045), 2)  # GQA ~0.045 GB per B params per 8k context
+    return {"total_params_b": total_b, "active_params_b": total_b, "kv_gb_per_8k": kv_per_8k}
+
+
+def usable_vram_gb(hw: HardwareSystem) -> float:
+    """Realistic usable GPU/unified memory (GB) after OS, driver, and CUDA/Metal context reserve."""
+    if hw.unified_memory:
+        return round(min(hw.vram_gb, hw.system_ram_gb * 0.75), 1)
+    reserve = min(2.0, hw.vram_gb * 0.08)
+    return round(max(0.0, hw.vram_gb - reserve), 1)
+
+
+def required_vram_gb(llm: Point3, context_k: int = DEFAULT_CONTEXT_K) -> float:
+    """Realistic runtime memory required for an LLM (GB) at ``context_k`` (8 / 32 / 128k).
+
+    Base ``llm.vram_gb`` covers weights + minimal 8k context. We add 10% allocator/fragmentation
+    margin + 1.0 GB runtime buffer + extra KV cache for contexts beyond 8k (accounting for GQA/MLA).
+    """
+    arch = infer_model_arch(llm)
+    extra_ctx_chunks = max(0.0, (context_k - 8) / 8.0)
+    extra_kv_gb = extra_ctx_chunks * arch["kv_gb_per_8k"]
+    return round(llm.vram_gb * 1.10 + 1.0 + extra_kv_gb, 1)
+
+
+def fits_on_hardware(llm: Point3, hw: HardwareSystem, context_k: int = DEFAULT_CONTEXT_K) -> bool:
+    """Strict monotonic fit constraint: True iff the LLM genuinely fits in usable hardware memory."""
+    return usable_vram_gb(hw) >= required_vram_gb(llm, context_k=context_k)
+
+
+def compute_tco_and_breakeven(
+    hw: HardwareSystem,
+    est_tok_s: float,
+    kwh_rate: float = DEFAULT_KWH_RATE,
+) -> dict[str, float | None]:
+    """3-year TCO (36-mo amortization + idle/active electricity) & cloud API break-even."""
+    amort_monthly = hw.price_usd / 36.0
+    # 4 h/day active inference + 20 h/day idle over 30 days/month
+    monthly_kwh = ((hw.tdp_w * 4.0 + hw.idle_w * 20.0) * 30.0) / 1000.0
+    elec_monthly = monthly_kwh * kwh_rate
+    tco_monthly = amort_monthly + elec_monthly
+
+    # Effective monthly token throughput at 4 h/day active (capped at realistic 50% duty factor)
+    monthly_tokens_m = max(0.1, (est_tok_s * 3600.0 * 4.0 * 30.0 * 0.5) / 1e6)
+    usd_per_1m_local = tco_monthly / min(monthly_tokens_m, REF_MONTHLY_TOKENS_M)
+
+    # Break-even vs. mid-tier cloud API ($3.00/1M tokens at 50M tok/mo = $150/mo)
+    api_monthly = REF_MONTHLY_TOKENS_M * MID_TIER_API_PER_1M_USD
+    net_monthly_savings = api_monthly - elec_monthly
+    breakeven_months = (
+        round(hw.price_usd / net_monthly_savings, 1) if net_monthly_savings > 0 else None
+    )
+
+    return {
+        "tco_monthly_usd": round(tco_monthly, 2),
+        "elec_monthly_usd": round(elec_monthly, 2),
+        "usd_per_1m_tokens": round(usd_per_1m_local, 2),
+        "breakeven_months": breakeven_months,
+    }
 
 
 # ---------------- 3D Compute Hardware Efficiency Frontier ----------------
@@ -388,12 +653,7 @@ def hw_pareto(systems: Iterable[HardwareSystem]) -> list[HardwareSystem]:
 
 
 def hw_envelope(systems: Iterable[HardwareSystem]) -> dict[str, list[Any]]:
-    """Staircase frontier surface: max tok/s index reachable within price <= x and VRAM >= y.
-
-    Returns grid axes ``xs`` (price_usd ascending), ``ys`` (vram_gb ascending), and
-    ``z[i][j]`` = max tok_per_s_index among systems with price_usd <= xs[i] and vram_gb >= ys[j]
-    (None if no system satisfies both).
-    """
+    """Staircase frontier surface: max tok/s index reachable within price <= x and VRAM >= y."""
     items = list(systems)
     xs = sorted({s.price_usd for s in items})
     ys = sorted({s.vram_gb for s in items})
@@ -424,57 +684,30 @@ def _norm(val: float, lo: float, hi: float) -> float:
     return (val - lo) / (hi - lo) - 0.5
 
 
-def usable_vram_gb(hw: HardwareSystem) -> float:
-    """Realistic usable GPU/unified memory (GB) after OS, driver, and CUDA/Metal context reserve.
-
-    - Unified memory: capped at 75% of system RAM (reserving >=25% for OS & host processes).
-    - Discrete GPU: subtracts min(2.0 GB, 8% of VRAM) for driver/CUDA/display context overhead.
-    """
-    if hw.unified_memory:
-        return round(min(hw.vram_gb, hw.system_ram_gb * 0.75), 1)
-    reserve = min(2.0, hw.vram_gb * 0.08)
-    return round(max(0.0, hw.vram_gb - reserve), 1)
-
-
-def required_vram_gb(llm: Point3) -> float:
-    """Realistic runtime memory required for an LLM (GB), adding KV-cache & fragmentation margin.
-
-    ``llm.vram_gb`` already includes weight overhead + minimal 8k context; we add 10% for
-    longer-context KV cache / allocator fragmentation plus 1.0 GB runtime buffer.
-    """
-    return round(llm.vram_gb * 1.10 + 1.0, 1)
-
-
-def fits_on_hardware(llm: Point3, hw: HardwareSystem) -> bool:
-    """Strict monotonic fit constraint: True iff the LLM genuinely fits in usable hardware memory."""
-    return usable_vram_gb(hw) >= required_vram_gb(llm)
-
-
 def compute_dual_shell(
     llm_points: list[Point3],
     systems: list[HardwareSystem],
     *,
+    llm_urls: dict[str, str] | None = None,
+    context_k: int = DEFAULT_CONTEXT_K,
+    kwh_rate: float = DEFAULT_KWH_RATE,
     near_tie_ratio: float = 0.15,
     max_pairs: int = 8,
 ) -> dict[str, Any]:
-    """Build hardware frontier payload + closest LLM<->hardware value pairs across the two shells.
+    """Build hardware frontier payload + closest LLM<->hardware value pairs across the two shells."""
+    ctx_k = context_k if context_k in VALID_CONTEXTS_K else DEFAULT_CONTEXT_K
+    rate = max(0.0, float(kwh_rate))
+    urls = llm_urls or {}
 
-    Orientation in the shared unit cube [-0.5, 0.5]^3:
-      - X: LLM log10(storage_gb) aligned with Hardware log10(price_usd) (budget/scale axis).
-      - Y: Shared log10(vram_gb) across both shells (exact physical memory-fit axis).
-      - Z: LLM score rises upward from bottom [-0.5, +0.42]; Hardware tok/s index descends
-           from top [+0.5, -0.42] (inverted: higher tok/s reaches closer to the LLM shell).
-
-    Consequently, for any strictly fitting pair (``usable_vram_gb(hw) >= required_vram_gb(llm)``),
-    smaller 3D Euclidean distance between the two shells directly corresponds to higher combined
-    value (high LLM score + high hardware tok/s + tight VRAM fit + aligned cost/scale tier).
-    """
     shell_hw = hw_pareto(systems)
     shell_hw_ids = {s.id for s in shell_hw}
     hw_dicts = [
         {
             **asdict(s),
             "usable_vram_gb": usable_vram_gb(s),
+            "tco_monthly_usd": compute_tco_and_breakeven(s, s.tok_per_s_index, rate)[
+                "tco_monthly_usd"
+            ],
             "on_shell": s.id in shell_hw_ids,
             "inside_shell": s.id not in shell_hw_ids,
         }
@@ -488,9 +721,10 @@ def compute_dual_shell(
             "surface": surface,
             "pairs": [],
             "near_tie_threshold": None,
+            "context_k": ctx_k,
+            "kwh_rate": rate,
         }
 
-    # Shared Y range (VRAM) and respective X, Z ranges matching frontier3d.js
     llm_x_range = _log_range([p.storage_gb for p in llm_points])
     hw_x_range = _log_range([s.price_usd for s in systems])
     shared_y_range = _log_range([p.vram_gb for p in llm_points] + [s.vram_gb for s in systems])
@@ -502,31 +736,46 @@ def compute_dual_shell(
     hw_z_range = (max(0.0, min(hw_toks) - 5.0), max(hw_toks) + 5.0)
 
     llm_shell_ids = {p.id for p in llm_points if p.archived}
-    # Prefer frontier LLMs paired with frontier hardware
     cand_llms = [p for p in llm_points if p.id in llm_shell_ids] or llm_points
     cand_hws = shell_hw or systems
 
+    # Representative prefill prompt length for TTFT at selected context
+    prompt_tokens = {8: 2048, 32: 4096, 128: 8192}[ctx_k]
+
     raw_pairs: list[dict[str, Any]] = []
     for llm in cand_llms:
-        req_vram = required_vram_gb(llm)
+        arch = infer_model_arch(llm)
+        active_ratio = min(1.0, arch["active_params_b"] / max(arch["total_params_b"], 0.1))
+        active_weight_gb = max(0.5, llm.storage_gb * active_ratio)
+        kv_read_gb = (ctx_k / 8.0) * arch["kv_gb_per_8k"] * 0.5  # average half-full context
+        req_vram = required_vram_gb(llm, context_k=ctx_k)
+
         lx = _norm(math.log10(max(llm.storage_gb, 0.1)), *llm_x_range)
         ly = _norm(math.log10(max(llm.vram_gb, 0.1)), *shared_y_range)
         lz = _norm(llm.score, *llm_z_range)
+
         for hw in cand_hws:
             avail_vram = usable_vram_gb(hw)
-            if not fits_on_hardware(llm, hw):
-                continue  # strict monotonic fit: never pair an LLM that cannot fit in usable VRAM
+            if not fits_on_hardware(llm, hw, context_k=ctx_k):
+                continue  # strict monotonic fit at selected context length
             hx = _norm(math.log10(max(hw.price_usd, 1.0)), *hw_x_range)
             hy = _norm(math.log10(max(hw.vram_gb, 0.1)), *shared_y_range)
-            # Inverted Z: higher tok/s reaches downward toward the rising LLM shell
             hz = -_norm(hw.tok_per_s_index, *hw_z_range)
             dist = math.sqrt((lx - hx) ** 2 + (ly - hy) ** 2 + (lz - hz) ** 2)
             headroom_gb = round(avail_vram - req_vram, 1)
-            # Combined value summary (higher is better): quality * speed / price
-            est_tok_s = round(
-                (hw.mem_bw_gbs * (0.72 if hw.unified_memory else 0.80)) / max(llm.storage_gb, 1.0),
-                1,
+
+            # Decode tok/s divides by active parameter bytes + KV cache read per token
+            eff_bw = hw.mem_bw_gbs * (0.72 if hw.unified_memory else 0.80)
+            est_tok_s = round(eff_bw / max(active_weight_gb + kv_read_gb, 0.5), 1)
+
+            # Prefill TTFT (s) from FP16/BF16 TFLOPS (45% MFU)
+            est_ttft_s = round(
+                (2.0 * arch["active_params_b"] * prompt_tokens)
+                / max(hw.fp16_tflops * 1000.0 * 0.45, 1.0),
+                2,
             )
+
+            tco = compute_tco_and_breakeven(hw, est_tok_s, kwh_rate=rate)
             value_score = round(
                 (llm.score * math.sqrt(max(est_tok_s, 0.1))) / (hw.price_usd / 1000.0), 2
             )
@@ -534,18 +783,27 @@ def compute_dual_shell(
                 {
                     "llm_id": llm.id,
                     "llm_name": llm.name,
+                    "llm_source_url": urls.get(llm.id, ""),
                     "llm_score": llm.score,
                     "llm_vram_gb": round(llm.vram_gb, 1),
                     "llm_required_vram_gb": req_vram,
+                    "llm_active_params_b": arch["active_params_b"],
+                    "llm_total_params_b": arch["total_params_b"],
                     "hw_id": hw.id,
                     "hw_name": hw.name,
                     "hw_vendor": hw.vendor,
+                    "hw_source_url": hw.source_url,
                     "hw_price_usd": hw.price_usd,
                     "hw_vram_gb": hw.vram_gb,
                     "hw_usable_vram_gb": avail_vram,
+                    "hw_fp16_tflops": hw.fp16_tflops,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
                     "est_tok_s": est_tok_s,
+                    "est_ttft_s": est_ttft_s,
                     "vram_headroom_gb": headroom_gb,
+                    "tco_monthly_usd": tco["tco_monthly_usd"],
+                    "usd_per_1m_tokens": tco["usd_per_1m_tokens"],
+                    "breakeven_months": tco["breakeven_months"],
                     "fits": True,
                     "distance": round(dist, 4),
                     "value_score": value_score,
@@ -559,6 +817,8 @@ def compute_dual_shell(
             "surface": surface,
             "pairs": [],
             "near_tie_threshold": None,
+            "context_k": ctx_k,
+            "kwh_rate": rate,
         }
 
     best_dist = raw_pairs[0]["distance"]
@@ -573,6 +833,8 @@ def compute_dual_shell(
         "surface": surface,
         "pairs": top_pairs,
         "near_tie_threshold": threshold,
+        "context_k": ctx_k,
+        "kwh_rate": rate,
         "ranges": {
             "hw_x": list(hw_x_range),
             "hw_z": list(hw_z_range),
@@ -602,6 +864,7 @@ def load_hardware_systems(cfg: Config) -> tuple[list[HardwareSystem], str | None
         out: list[HardwareSystem] = []
         for row in report["systems"]:
             try:
+                src = str(row.get("source_url") or row.get("url") or "")
                 out.append(
                     HardwareSystem(
                         id=row["id"],
@@ -610,15 +873,18 @@ def load_hardware_systems(cfg: Config) -> tuple[list[HardwareSystem], str | None
                         price_usd=float(row["price_usd"]),
                         vram_gb=float(row["vram_gb"]),
                         mem_bw_gbs=float(row["mem_bw_gbs"]),
+                        fp16_tflops=float(row["fp16_tflops"]),
                         tok_per_s_index=float(row["tok_per_s_index"]),
                         system_ram_gb=float(row["system_ram_gb"]),
                         tdp_w=int(row["tdp_w"]),
+                        idle_w=int(row["idle_w"]),
                         form_factor=str(row["form_factor"]),
                         noise_class=str(row["noise_class"]),
                         gpu_or_soc=str(row["gpu_or_soc"]),
                         unified_memory=bool(row["unified_memory"]),
                         availability=str(row["availability"]),
-                        url=str(row["url"]),
+                        source_url=src,
+                        url=src,
                     )
                 )
             except (KeyError, TypeError, ValueError):
@@ -629,11 +895,7 @@ def load_hardware_systems(cfg: Config) -> tuple[list[HardwareSystem], str | None
 
 
 def run_hardware_scan(cfg: Config, *, probe_urls: bool = True) -> dict[str, Any]:
-    """Run the periodic compute-hardware scan and persist ``_manager/hardware_scan.json``.
-
-    Wired into ``oma scan`` so it runs automatically on the same cadence as the LLM scan
-    (``oma-scan.timer``).
-    """
+    """Run the periodic compute-hardware scan and persist ``_manager/hardware_scan.json``."""
     systems = list(AUTHORITATIVE_CATALOG)
     shell = hw_pareto(systems)
     shell_ids = {s.id for s in shell}
@@ -642,9 +904,9 @@ def run_hardware_scan(cfg: Config, *, probe_urls: bool = True) -> dict[str, Any]
     if probe_urls:
         seen_urls: dict[str, str] = {}
         for s in systems:
-            if s.url not in seen_urls:
-                seen_urls[s.url] = _probe_url(s.url)
-            vendor_status[s.vendor] = seen_urls[s.url]
+            if s.source_url not in seen_urls:
+                seen_urls[s.source_url] = _probe_url(s.source_url)
+            vendor_status[s.vendor] = seen_urls[s.source_url]
 
     scanned_at = time.strftime("%Y-%m-%dT%H:%M:%S")
     report: dict[str, Any] = {
@@ -654,7 +916,12 @@ def run_hardware_scan(cfg: Config, *, probe_urls: bool = True) -> dict[str, Any]
         "vendors": sorted({s.vendor for s in systems}),
         "vendor_status": vendor_status,
         "systems": [
-            {**asdict(s), "on_shell": s.id in shell_ids, "inside_shell": s.id not in shell_ids}
+            {
+                **asdict(s),
+                "usable_vram_gb": usable_vram_gb(s),
+                "on_shell": s.id in shell_ids,
+                "inside_shell": s.id not in shell_ids,
+            }
             for s in systems
         ],
         "surface": hw_envelope(systems),
