@@ -79,23 +79,33 @@
     <section class="card" id="frontier-card" aria-label="Frontier">
       <div class="card-head">
         <div>
-          <h2 class="title">Frontier: score × storage × VRAM</h2>
-          <div class="sub"><span id="scorelabel">Score</span> · the translucent surface is the best score reachable within each storage and VRAM budget</div>
+          <h2 class="title">Dual Frontier: LLM (score × storage × VRAM) ↔ Compute Hardware (tok/s × price × VRAM)</h2>
+          <div class="sub"><span id="scorelabel">Score</span> · LLM shell rises from floor, Compute Hardware shell descends from ceiling; closest pairs across shells represent highest combined value</div>
         </div>
         <div class="controls">
+          <label class="switch">
+            <input type="checkbox" role="switch" id="show-hw" checked>
+            <span class="track" aria-hidden="true"></span>
+            <span>Hardware shell</span>
+          </label>
           <fieldset class="seg" id="view3d">
             <legend class="vh">View</legend>
             <input type="radio" name="view3d" id="v-3d" value="3d"><label for="v-3d">3D</label>
-            <input type="radio" name="view3d" id="v-storage" value="storage"><label for="v-storage">Storage × Score</label>
-            <input type="radio" name="view3d" id="v-vram" value="vram"><label for="v-vram">VRAM × Score</label>
+            <input type="radio" name="view3d" id="v-storage" value="storage"><label for="v-storage">Storage/Price × Z</label>
+            <input type="radio" name="view3d" id="v-vram" value="vram"><label for="v-vram">VRAM × Z</label>
             <input type="radio" name="view3d" id="v-top" value="top"><label for="v-top">Top</label>
           </fieldset>
         </div>
       </div>
-      <div class="legend"><span style="--c:var(--series-1)">On the surface</span><span class="hollow">Inside the shell</span><span class="diamond" style="--c:var(--series-2)">Candidate</span><span style="--c:var(--muted)">Reference</span></div>
-      <div class="chartbox tall"><canvas id="f3d" tabindex="0" role="img" aria-label="3D chart of score against storage and estimated VRAM; use the table view for the same data"></canvas><div class="tip" id="f3tip"></div></div>
+      <div class="legend"><span style="--c:var(--series-1)">LLM frontier</span><span class="hollow">Inside shell</span><span class="diamond" style="--c:var(--series-2)">Candidate / Best pair</span><span style="--c:var(--good)">Hardware frontier</span><span style="--c:var(--muted)">Reference</span></div>
+      <div class="chartbox tall"><canvas id="f3d" tabindex="0" role="img" aria-label="3D dual-shell chart of LLM score and Compute Hardware efficiency against storage/price and VRAM"></canvas><div class="tip" id="f3tip"></div></div>
       <div class="sub hint">Drag to rotate · scroll to zoom · arrow keys rotate · <span id="f-unscored"></span></div>
-      <details><summary>Table view</summary><table class="t" id="ptable"></table></details>
+      <div id="hw-pairs-wrap" style="margin-top:12px">
+        <div class="sub" id="hw-pairs-sub" style="margin-bottom:6px"></div>
+        <table class="t" id="hw-pairs-table"></table>
+      </div>
+      <details><summary>LLM table view</summary><table class="t" id="ptable"></table></details>
+      <details><summary>Compute hardware catalog</summary><table class="t" id="hwtable"></table></details>
     </section>
 
   <section class="card" id="repl-card" aria-label="Replacements">

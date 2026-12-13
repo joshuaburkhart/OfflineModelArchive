@@ -135,7 +135,38 @@ function renderFrontier(d) {
   $("#ptable").innerHTML = `<tr><th>Model</th><th>Score</th><th>Storage</th><th>VRAM (est.)</th><th>Where</th></tr>` +
     [...d.points].sort((a, b) => b.score - a.score).map((p) =>
       `<tr><td>${esc(p.name)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
+  renderHardware(d.hardware);
   renderReplacements(d);
+}
+
+let selectedPairIdx = null;
+function renderHardware(hw) {
+  const wrap = $("#hw-pairs-wrap"), tbl = $("#hw-pairs-table"), hwTbl = $("#hwtable");
+  if (!hw || !hw.systems || !hw.systems.length) {
+    if (wrap) wrap.style.display = "none";
+    if (hwTbl) hwTbl.innerHTML = "";
+    return;
+  }
+  if (wrap) wrap.style.display = "";
+  const pairs = hw.pairs || [];
+  const ties = pairs.filter((p) => p.near_tie).length;
+  $("#hw-pairs-sub").textContent = pairs.length
+    ? `Closest LLM ↔ Compute Hardware pairs (${ties} near-tie${ties === 1 ? "" : "s"} within 15% of best shell distance · hover or click a row to highlight)`
+    : "No hardware system fits the currently scored models.";
+  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM fit</th><th>Est. tok/s</th><th>Shell dist</th></tr>` +
+    pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
+      `<td>${p.rank}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
+      `<td>${esc(p.llm_name)} (${p.llm_score})</td>` +
+      `<td>${esc(p.hw_name)}</td>` +
+      `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
+      `<td>${p.llm_vram_gb} / ${p.hw_vram_gb} GB</td>` +
+      `<td>~${p.est_tok_s} tok/s</td>` +
+      `<td>${p.distance.toFixed(3)}</td></tr>`).join("");
+  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM</th><th>Mem BW</th><th>tok/s idx</th><th>TDP</th><th>Form / Noise</th><th>Frontier</th></tr>` +
+    [...hw.systems].sort((a, b) => a.price_usd - b.price_usd).map((s) =>
+      `<tr><td>${esc(s.name)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
+      `<td>${s.vram_gb} GB${s.unified_memory ? " (unified)" : ""}</td><td>${s.mem_bw_gbs} GB/s</td><td>${s.tok_per_s_index}</td>` +
+      `<td>${s.tdp_w} W</td><td>${esc(s.form_factor)} / ${esc(s.noise_class)}</td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
 }
 
 function renderReplacements(d) {
@@ -487,6 +518,27 @@ const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent 
 renderState(initial.state);
 Frontier3D.attach($("#f3d"), $("#f3tip"));
 Frontier3D.setView(prefs.view3d);
+const showHwEl = $("#show-hw");
+if (showHwEl) showHwEl.addEventListener("change", () => Frontier3D.setShowHardware(showHwEl.checked));
+const hwPairsTbl = $("#hw-pairs-table");
+if (hwPairsTbl) {
+  hwPairsTbl.addEventListener("click", (e) => {
+    const row = e.target.closest("tr[data-pi]");
+    if (!row || !lastFrontier || !lastFrontier.hardware) return;
+    const idx = +row.dataset.pi;
+    selectedPairIdx = selectedPairIdx === idx ? null : idx;
+    Frontier3D.highlightPair(selectedPairIdx != null ? lastFrontier.hardware.pairs[selectedPairIdx] : null);
+    renderHardware(lastFrontier.hardware);
+  });
+  hwPairsTbl.addEventListener("mouseover", (e) => {
+    const row = e.target.closest("tr[data-pi]");
+    if (!row || selectedPairIdx != null || !lastFrontier || !lastFrontier.hardware) return;
+    Frontier3D.highlightPair(lastFrontier.hardware.pairs[+row.dataset.pi]);
+  });
+  hwPairsTbl.addEventListener("mouseleave", () => {
+    if (selectedPairIdx == null) Frontier3D.highlightPair(null);
+  });
+}
 bindReplacements();
 renderFrontier(initial.frontier);
 renderScan(initial.scan);

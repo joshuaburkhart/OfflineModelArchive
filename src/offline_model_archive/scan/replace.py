@@ -171,11 +171,17 @@ def compute(cfg: Config, models: list[ManifestModel] | None = None) -> dict[str,
         {**p.__dict__, "on_shell": p.id in shell, "inside_shell": p.archived and p.id not in shell}
         for p in [*archived, *(c for c, _ in cands), *refs]
     ]
+    from offline_model_archive.scan.hardware import compute_dual_shell, load_hardware_systems
+
+    hw_systems, hw_scanned_at = load_hardware_systems(cfg)
+    hw_payload = compute_dual_shell(archived, hw_systems)
+    hw_payload["scanned_at"] = hw_scanned_at
     return {
         "metric_label": report.get("metric_label") or cfg.score_label,
         "vram_label": VRAM_LABEL,
         "points": points,
         "surface": envelope(archived),
+        "hardware": hw_payload,
         "proposals": proposals,
         "storage_limit_gb": cfg.archive.storage_limit_gb,
         "archive_gb": round(sum(m.total_bytes for m in models) / 1e9, 1),

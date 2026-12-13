@@ -345,4 +345,7 @@ def run_scan(
     ok = sum(1 for x in cat.statuses if x.ok)
     events.emit("SCAN", None, f"scan done: {ok}/{len(cat.statuses)} sources, {len(decided)} candidates, "
                               f"{len(added)} added, {sum(c['decision'] == 'suggest' for c in decided)} suggested")  # fmt: skip
+    from offline_model_archive.scan.hardware import run_hardware_scan
+
+    report["hardware_scan"] = run_hardware_scan(cfg, probe_urls=fetcher is None)
     return report

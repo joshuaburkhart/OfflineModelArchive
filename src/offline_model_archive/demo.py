@@ -255,8 +255,12 @@ def demo_frontier() -> dict[str, Any]:
             })  # fmt: skip
     points = [{**q.__dict__, "on_shell": q.id in shell, "inside_shell": q.archived and q.id not in shell}
               for q in [*archived, *candidates, *refs]]  # fmt: skip
+    from offline_model_archive.scan.hardware import AUTHORITATIVE_CATALOG, compute_dual_shell
+
+    hw = compute_dual_shell(archived, list(AUTHORITATIVE_CATALOG))
+    hw["scanned_at"] = "2026-12-13T00:00:00"
     return {
         "metric_label": "AA Intelligence Index v5", "vram_label": LABEL, "points": points,
-        "surface": envelope(archived), "proposals": proposals, "storage_limit_gb": 2200,
+        "surface": envelope(archived), "hardware": hw, "proposals": proposals, "storage_limit_gb": 2200,
         "archive_gb": 1650.2, "unscored": ["Gemma 4 31B", "Muse Glimmer 30B", "Devstral Small 2 24B"],
     }  # fmt: skip
