@@ -601,12 +601,23 @@ def fits_on_hardware(llm: Point3, hw: HardwareSystem, context_k: int = DEFAULT_C
     return usable_vram_gb(hw) >= required_vram_gb(llm, context_k=context_k)
 
 
+def api_tier_for_score(score: float) -> tuple[str, float]:
+    """Map an LLM's intelligence score to its matching cloud API pricing tier ($/1M blended tokens)."""
+    if score >= 30.0:
+        return ("frontier", 10.00)
+    if score >= 20.0:
+        return ("mid", 3.00)
+    return ("budget", 0.60)
+
+
 def compute_tco_and_breakeven(
     hw: HardwareSystem,
     est_tok_s: float,
     kwh_rate: float = DEFAULT_KWH_RATE,
+    *,
+    api_per_1m_usd: float = MID_TIER_API_PER_1M_USD,
 ) -> dict[str, float | None]:
-    """3-year TCO (36-mo amortization + idle/active electricity) & cloud API break-even."""
+    """3-year TCO (36-mo amortization + idle/active electricity) & tier-matched cloud API break-even."""
     amort_monthly = hw.price_usd / 36.0
     # 4 h/day active inference + 20 h/day idle over 30 days/month
     monthly_kwh = ((hw.tdp_w * 4.0 + hw.idle_w * 20.0) * 30.0) / 1000.0
@@ -617,8 +628,8 @@ def compute_tco_and_breakeven(
     monthly_tokens_m = max(0.1, (est_tok_s * 3600.0 * 4.0 * 30.0 * 0.5) / 1e6)
     usd_per_1m_local = tco_monthly / min(monthly_tokens_m, REF_MONTHLY_TOKENS_M)
 
-    # Break-even vs. mid-tier cloud API ($3.00/1M tokens at 50M tok/mo = $150/mo)
-    api_monthly = REF_MONTHLY_TOKENS_M * MID_TIER_API_PER_1M_USD
+    # Break-even vs. tier-matched cloud API at 50M tok/mo reference usage
+    api_monthly = REF_MONTHLY_TOKENS_M * api_per_1m_usd
     net_monthly_savings = api_monthly - elec_monthly
     breakeven_months = (
         round(hw.price_usd / net_monthly_savings, 1) if net_monthly_savings > 0 else None
@@ -965,11 +976,82 @@ def compute_dual_shell(
     y_span = y_hi - y_lo
     shared_y_range = (y_lo - y_span * 0.06 - 0.15, y_hi + y_span * 0.06 + 0.15)
 
+    # --- Best-Fit Hosted Model per Compute Unit (h -> m*(h)) + Hosted Performance Index ---
+    prompt_tokens = {8: 2048, 32: 4096, 128: 8192}[ctx_k]
+    archived_llms = [p for p in llm_points if p.archived] or llm_points
+    hosted_raw: list[dict[str, Any] | None] = []
+    for s in systems:
+        eff_bw = s.mem_bw_gbs * (0.72 if s.unified_memory else 0.80)
+        fitting: list[dict[str, Any]] = []
+        for llm in archived_llms:
+            if not fits_on_hardware(llm, s, context_k=ctx_k):
+                continue
+            arch = infer_model_arch(llm)
+            active_ratio = min(1.0, arch["active_params_b"] / max(arch["total_params_b"], 0.1))
+            active_weight_gb = max(0.5, llm.storage_gb * active_ratio)
+            kv_read_gb = (ctx_k / 8.0) * arch["kv_gb_per_8k"] * 0.5
+            tok_s = round(eff_bw / max(active_weight_gb + kv_read_gb, 0.5), 1)
+            ttft_s = round(
+                (2.0 * arch["active_params_b"] * prompt_tokens)
+                / max(s.fp16_tflops * 1000.0 * 0.45, 1.0),
+                2,
+            )
+            fitting.append({"llm": llm, "tok_s": tok_s, "ttft_s": ttft_s})
+        if not fitting:
+            hosted_raw.append(None)
+            continue
+        usable_floor = [f for f in fitting if f["tok_s"] >= 10.0]
+        below_floor = not bool(usable_floor)
+        pool = usable_floor if usable_floor else fitting
+        best = max(pool, key=lambda f: (f["llm"].score, f["tok_s"]))
+        tier_name, tier_price = api_tier_for_score(best["llm"].score)
+        tco_h = compute_tco_and_breakeven(s, best["tok_s"], rate, api_per_1m_usd=tier_price)
+        hosted_raw.append(
+            {
+                "best_model_id": best["llm"].id,
+                "best_model_name": best["llm"].name,
+                "best_model_url": urls.get(best["llm"].id, ""),
+                "hosted_intel": best["llm"].score,
+                "hosted_tok_s": best["tok_s"],
+                "hosted_ttft_s": best["ttft_s"],
+                "hosted_below_floor": below_floor,
+                "hosted_api_tier": tier_name,
+                "hosted_api_per_1m_usd": tier_price,
+                "hosted_usd_per_1m_tokens": tco_h["usd_per_1m_tokens"],
+                "hosted_breakeven_months": tco_h["breakeven_months"],
+            }
+        )
+
+    valid_hosted = [h for h in hosted_raw if h is not None]
+    h_intel_n = _minmax_0_100([float(h["hosted_intel"]) for h in valid_hosted])
+    h_tok_n = _minmax_0_100([math.log10(max(float(h["hosted_tok_s"]), 0.1)) for h in valid_hosted])
+    vh_idx = 0
+    for i, h_info in enumerate(hosted_raw):
+        if h_info is not None:
+            hp_idx = round(0.65 * h_intel_n[vh_idx] + 0.35 * h_tok_n[vh_idx], 1)
+            vh_idx += 1
+            hw_dicts[i].update({**h_info, "hosted_perf_index": hp_idx})
+        else:
+            hw_dicts[i].update(
+                {
+                    "best_model_id": None,
+                    "best_model_name": None,
+                    "best_model_url": "",
+                    "hosted_intel": None,
+                    "hosted_tok_s": None,
+                    "hosted_ttft_s": None,
+                    "hosted_below_floor": False,
+                    "hosted_perf_index": None,
+                    "hosted_api_tier": None,
+                    "hosted_api_per_1m_usd": None,
+                    "hosted_usd_per_1m_tokens": None,
+                    "hosted_breakeven_months": None,
+                }
+            )
+
     llm_shell_ids = {p.id for p in llm_points if p.archived}
     cand_llms = [p for p in llm_points if p.id in llm_shell_ids] or llm_points
     cand_hws = shell_hw or systems
-
-    prompt_tokens = {8: 2048, 32: 4096, 128: 8192}[ctx_k]
 
     raw_pairs: list[dict[str, Any]] = []
     for llm in cand_llms:

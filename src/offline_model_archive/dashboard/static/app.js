@@ -170,11 +170,16 @@ function renderHardware(hw) {
       `<td>${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"}</td>` +
       `<td>${p.usd_per_1m_tokens != null ? "$" + p.usd_per_1m_tokens.toFixed(2) : "—"}</td>` +
       `<td>${p.breakeven_months != null ? p.breakeven_months.toFixed(1) + " mo" : "—"}</td></tr>`).join("");
-  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Mem BW</th><th>FP16</th><th>TDP / Idle</th><th>3yr TCO</th><th>Compute Idx</th><th>Frontier</th></tr>` +
-    [...hw.systems].sort((a, b) => a.price_usd - b.price_usd).map((s) =>
+  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Best-Fit Model m*(h)</th><th>Hosted Intel</th><th>Hosted tok/s · TTFT</th><th>Hosted Idx</th><th>3yr TCO</th><th>Tier Break-Even</th></tr>` +
+    [...hw.systems].sort((a, b) => (b.hosted_perf_index ?? -1) - (a.hosted_perf_index ?? -1) || a.price_usd - b.price_usd).map((s) =>
       `<tr data-item-id="${esc(s.id)}"><td>${link(s.name, s.source_url || s.url)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
-      `<td>${s.usable_vram_gb ?? s.vram_gb}/${s.vram_gb} GB${s.unified_memory ? " (U)" : ""}</td><td>${s.mem_bw_gbs} GB/s</td><td>${s.fp16_tflops ?? "—"} TF</td>` +
-      `<td>${s.tdp_w}/${s.idle_w ?? "—"} W</td><td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td><td><b>${s.compute_perf_index ?? "—"}</b></td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
+      `<td>${s.usable_vram_gb ?? s.vram_gb}/${s.vram_gb} GB${s.unified_memory ? " (U)" : ""}</td>` +
+      `<td>${s.best_model_name ? link(s.best_model_name, s.best_model_url) + (s.hosted_below_floor ? ' <span class="badge b-deferred">&lt;10 tok/s</span>' : "") : "—"}</td>` +
+      `<td>${s.hosted_intel ?? "—"}</td>` +
+      `<td>${s.hosted_tok_s != null ? `~${s.hosted_tok_s} tok/s · ${s.hosted_ttft_s != null ? s.hosted_ttft_s.toFixed(2) + "s" : "—"}` : "—"}</td>` +
+      `<td><b>${s.hosted_perf_index ?? "—"}</b></td>` +
+      `<td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td>` +
+      `<td>${s.hosted_api_tier ? `${esc(s.hosted_api_tier)}: ${s.hosted_breakeven_months != null ? s.hosted_breakeven_months.toFixed(1) + " mo" : "n/a"}` : "—"}</td></tr>`).join("");
   renderIndicesCard(hw.index_breakdown);
 }
 

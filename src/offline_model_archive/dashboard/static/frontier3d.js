@@ -236,10 +236,11 @@ window.Frontier3D = (() => {
       const { kind, p } = st.hover;
       if (kind === "hw") {
         st.tip.innerHTML = `<b>${esc(p.name)}</b> (${esc(p.vendor)})<br>` +
-          `AI Compute Index: <b>${p.compute_perf_index ?? "—"}</b> / 100 · 3-yr TCO: ${usd(p.tco_3yr_usd ?? p.price_usd)}<br>` +
-          `Price: ${usd(p.price_usd)} · Usable VRAM: ${gb(p.usable_vram_gb ?? p.vram_gb)} / ${gb(p.vram_gb)}${p.unified_memory ? " (U)" : ""}<br>` +
-          `Mem BW: ${p.mem_bw_gbs} GB/s · FP16: ${p.fp16_tflops ?? "—"} TF · ${p.gb_per_watt ?? "—"} GB/s/W<br>` +
-          `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"}`;
+          `AI Compute Index: <b>${p.compute_perf_index ?? "—"}</b> · Hosted Perf Index: <b>${p.hosted_perf_index ?? "—"}</b> / 100<br>` +
+          (p.best_model_name ? `Best-Fit Model: <b>${esc(p.best_model_name)}</b> (Intel ${p.hosted_intel}, ~${p.hosted_tok_s} tok/s, TTFT ${p.hosted_ttft_s}s${p.hosted_below_floor ? ", <10 tok/s" : ""})<br>` : "") +
+          `Price: ${usd(p.price_usd)} · 3-yr TCO: ${p.tco_monthly_usd ? usd(p.tco_monthly_usd) + "/mo" : "—"}` +
+          (p.hosted_api_tier ? ` · Break-even (${esc(p.hosted_api_tier)}): ${p.hosted_breakeven_months != null ? p.hosted_breakeven_months + " mo" : "n/a"}` : "") + `<br>` +
+          `Usable VRAM: ${gb(p.usable_vram_gb ?? p.vram_gb)} / ${gb(p.vram_gb)}${p.unified_memory ? " (U)" : ""} · ${p.mem_bw_gbs} GB/s · ${p.fp16_tflops ?? "—"} TF`;
       } else {
         st.tip.innerHTML = `<b>${esc(p.name)}</b><br>` +
           `AI Perf Index: <b>${p.ai_perf_index ?? "—"}</b> / 100 · Score: ${p.score}<br>` +

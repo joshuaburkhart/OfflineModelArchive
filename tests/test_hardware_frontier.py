@@ -147,3 +147,11 @@ def test_context_scaling_moe_ttft_tco_and_retailer_sources() -> None:
     # Higher electricity rate raises monthly TCO
     res_cheap = compute_dual_shell([moe], [mac], context_k=32, kwh_rate=0.10)
     assert p_moe["tco_monthly_usd"] > res_cheap["pairs"][0]["tco_monthly_usd"]
+
+    # Best-Fit Hosted Model m*(h) + Hosted Performance Index + Tier-Matched Break-Even
+    sys_row = res_moe["systems"][0]
+    assert sys_row["best_model_id"] == moe.id
+    assert sys_row["hosted_intel"] == moe.score
+    assert sys_row["hosted_tok_s"] > 0
+    assert sys_row["hosted_perf_index"] is not None
+    assert sys_row["hosted_api_tier"] == "mid"
