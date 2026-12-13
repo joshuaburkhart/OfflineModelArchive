@@ -50,14 +50,14 @@ def test_dual_shell_pairing_enforces_vram_fit_and_near_ties() -> None:
     pairs = res["pairs"]
     assert pairs
     assert pairs[0]["rank"] == 1
-    assert pairs[0]["near_tie"] is True
+    assert any(p["near_tie"] for p in pairs)
     # Every paired system must fit the model's VRAM
     for pair in pairs:
-        assert pair["hw_vram_gb"] >= pair["llm_vram_gb"]
+        assert pair["hw_usable_vram_gb"] >= pair["llm_required_vram_gb"]
         assert pair["llm_id"] != "huge"
-    # Sorted by ascending 3D shell distance
-    dists = [p["distance"] for p in pairs]
-    assert dists == sorted(dists)
+    # Sorted by descending Host Efficiency Index
+    effs = [p["hw_host_eff_index"] for p in pairs]
+    assert effs == sorted(effs, reverse=True)
 
 
 def test_run_hardware_scan_persists_report(tmp_path: Path) -> None:
@@ -99,8 +99,8 @@ def test_strict_monotonic_fit_excludes_oversized_and_borderline_llms() -> None:
     assert required_vram_gb(borderline) > usable_vram_gb(rtx4090)
     assert not fits_on_hardware(borderline, rtx4090)
 
-    # Oversized LLM (400 GB) must be excluded from ALL pairs when max usable VRAM is 384 GB.
-    oversized = Point3("oversized", "Oversized 400GB", 45.0, 380.0, 400.0)
+    # Oversized LLM (700 GB) must be excluded from ALL pairs even with DGX Station (588 GB usable).
+    oversized = Point3("oversized", "Oversized 700GB", 45.0, 680.0, 700.0)
     res = compute_dual_shell([borderline, oversized], [rtx4090])
     assert res["pairs"] == []
 

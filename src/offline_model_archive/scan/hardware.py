@@ -654,22 +654,150 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "in-stock",
         "https://us.msi.com/Desktops",
     ),
+    # --- NVIDIA DGX / OEM GB10 & AMD Strix Halo (Ryzen AI Max+ 395 128 GB) ---
+    _sys(
+        "asus-ascent-gx10-128",
+        "ASUS",
+        "ASUS Ascent GX10 (GB10 128 GB)",
+        3799,
+        96,
+        273,
+        125.0,
+        128,
+        170,
+        20,
+        "mini",
+        "quiet",
+        "NVIDIA GB10 Grace Blackwell",
+        True,
+        "in-stock",
+        "https://www.asus.com/us/displays-desktops/nucs/all-series/",
+    ),
+    _sys(
+        "msi-edgexpert-gb10-128",
+        "MSI",
+        "MSI EdgeXpert (GB10 128 GB)",
+        3899,
+        96,
+        273,
+        125.0,
+        128,
+        170,
+        20,
+        "mini",
+        "quiet",
+        "NVIDIA GB10 Grace Blackwell",
+        True,
+        "in-stock",
+        "https://www.msi.com/Desktops",
+    ),
+    _sys(
+        "nvidia-dgx-station-gb300",
+        "NVIDIA",
+        "NVIDIA DGX Station (GB300 784 GB)",
+        100000,
+        588,
+        8000,
+        2000.0,
+        784,
+        1500,
+        180,
+        "workstation",
+        "moderate",
+        "NVIDIA GB300 Grace Blackwell Ultra",
+        True,
+        "configure-to-order",
+        "https://www.nvidia.com/en-us/products/workstations/dgx-station/",
+    ),
+    _sys(
+        "gmktec-evo-x2-strix-halo-128",
+        "GMKtec",
+        "GMKtec EVO-X2 Ryzen AI Max+ 395 (128 GB)",
+        1899,
+        96,
+        256,
+        25.0,
+        128,
+        120,
+        16,
+        "mini",
+        "quiet",
+        "AMD Radeon 8060S (Strix Halo)",
+        True,
+        "in-stock",
+        "https://www.gmktec.com/",
+    ),
+    _sys(
+        "minisforum-ms-s1-max-128",
+        "Minisforum",
+        "Minisforum MS-S1 Max Ryzen AI Max+ 395 (128 GB)",
+        2199,
+        96,
+        256,
+        25.0,
+        128,
+        120,
+        18,
+        "mini",
+        "quiet",
+        "AMD Radeon 8060S (Strix Halo)",
+        True,
+        "in-stock",
+        "https://www.minisforum.com/",
+    ),
+    _sys(
+        "beelink-gtr9-pro-128",
+        "Beelink",
+        "Beelink GTR9 Pro Ryzen AI Max+ 395 (128 GB)",
+        1999,
+        96,
+        256,
+        25.0,
+        128,
+        120,
+        16,
+        "mini",
+        "quiet",
+        "AMD Radeon 8060S (Strix Halo)",
+        True,
+        "in-stock",
+        "https://www.bee-link.com/",
+    ),
 )
 
-# Authoritative LLM benchmark & official model-family release sources tracked by the archive.
+# Authoritative Top 10 LLM Repositories & Top 10 LLM Benchmarking Sites.
+TOP_10_LLM_REPOS: tuple[dict[str, str], ...] = (
+    {"name": "Hugging Face Hub", "url": "https://huggingface.co/models"},
+    {"name": "GitHub", "url": "https://github.com/"},
+    {"name": "ModelScope", "url": "https://modelscope.cn/models"},
+    {"name": "Ollama Library", "url": "https://ollama.com/library"},
+    {"name": "Kaggle Models", "url": "https://www.kaggle.com/models"},
+    {"name": "Together AI", "url": "https://www.together.ai/models"},
+    {"name": "DeepInfra", "url": "https://deepinfra.com/models"},
+    {"name": "Fireworks AI", "url": "https://fireworks.ai/models"},
+    {"name": "Replicate", "url": "https://replicate.com/explore"},
+    {"name": "RunPod", "url": "https://www.runpod.io/"},
+)
+
+TOP_10_LLM_BENCHMARKS: tuple[dict[str, str], ...] = (
+    {"name": "LMArena", "url": "https://lmarena.ai/"},
+    {"name": "Artificial Analysis", "url": "https://artificialanalysis.ai/"},
+    {"name": "LiveBench", "url": "https://livebench.ai/"},
+    {"name": "LiveCodeBench", "url": "https://livecodebench.github.io/"},
+    {"name": "SWE-bench", "url": "https://www.swebench.com/"},
+    {"name": "BenchLM", "url": "https://benchlm.com/"},
+    {"name": "LLM Stats", "url": "https://llm-stats.com/"},
+    {"name": "Onyx AI Leaderboard", "url": "https://www.onyx.app/"},
+    {
+        "name": "BenchLeader",
+        "url": "https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard",
+    },
+    {"name": "Epoch AI", "url": "https://epoch.ai/data/ai-models"},
+)
+
 AUTHORITATIVE_LLM_SOURCES: tuple[dict[str, str], ...] = (
-    {"name": "Artificial Analysis", "kind": "benchmark", "url": "https://artificialanalysis.ai/"},
-    {"name": "LiveBench", "kind": "benchmark", "url": "https://livebench.ai/"},
-    {"name": "LMArena", "kind": "benchmark", "url": "https://lmarena.ai/"},
-    {"name": "Epoch AI", "kind": "benchmark", "url": "https://epoch.ai/data/ai-models"},
-    {"name": "Hugging Face Hub", "kind": "hub", "url": "https://huggingface.co/models"},
-    {"name": "Ollama Library", "kind": "hub", "url": "https://ollama.com/library"},
-    {"name": "Qwen", "kind": "release", "url": "https://huggingface.co/Qwen"},
-    {"name": "DeepSeek", "kind": "release", "url": "https://huggingface.co/deepseek-ai"},
-    {"name": "Meta Llama", "kind": "release", "url": "https://huggingface.co/meta-llama"},
-    {"name": "Mistral AI", "kind": "release", "url": "https://huggingface.co/mistralai"},
-    {"name": "Google Gemma", "kind": "release", "url": "https://huggingface.co/google"},
-    {"name": "MiniMax", "kind": "release", "url": "https://huggingface.co/MiniMaxAI"},
+    *({"name": r["name"], "kind": "repo", "url": r["url"]} for r in TOP_10_LLM_REPOS),
+    *({"name": b["name"], "kind": "benchmark", "url": b["url"]} for b in TOP_10_LLM_BENCHMARKS),
 )
 
 
@@ -982,6 +1110,9 @@ def _pca_2d(
     # Deflate C for PC2
     C2 = [[C[i][j] - lam1 * v1[i] * v1[j] for j in range(d)] for i in range(d)]
     lam2, v2 = _power_iter(C2)
+    # Deflate C2 for PC3
+    C3 = [[C2[i][j] - lam2 * v2[i] * v2[j] for j in range(d)] for i in range(d)]
+    lam3, v3 = _power_iter(C3) if d >= 3 else (0.0, [0.0] * d)
 
     vals = [r[4] for r in rows]
     v_lo, v_hi = min(vals), max(vals)
@@ -989,6 +1120,7 @@ def _pca_2d(
     for i, (iid, name, on_shell, url, val, _) in enumerate(rows):
         pc1 = sum(X[i][j] * v1[j] for j in range(d))
         pc2 = sum(X[i][j] * v2[j] for j in range(d))
+        pc3 = sum(X[i][j] * v3[j] for j in range(d))
         pts.append(
             {
                 "id": iid,
@@ -998,15 +1130,25 @@ def _pca_2d(
                 "value": round(val, 1),
                 "pc1": round(pc1, 3),
                 "pc2": round(pc2, 3),
+                "pc3": round(pc3, 3),
             }
         )
     loadings = [
-        {"feature": feature_names[j], "pc1": round(v1[j], 2), "pc2": round(v2[j], 2)}
+        {
+            "feature": feature_names[j],
+            "pc1": round(v1[j], 2),
+            "pc2": round(v2[j], 2),
+            "pc3": round(v3[j], 2),
+        }
         for j in range(d)
     ]
     return {
         "points": pts,
-        "var_explained": [round(100.0 * lam1 / total_var, 1), round(100.0 * lam2 / total_var, 1)],
+        "var_explained": [
+            round(100.0 * lam1 / total_var, 1),
+            round(100.0 * lam2 / total_var, 1),
+            round(100.0 * lam3 / total_var, 1),
+        ],
         "loadings": loadings,
         "value_label": value_label,
         "value_range": [round(v_lo, 1), round(v_hi, 1)],
@@ -1402,7 +1544,8 @@ def compute_dual_shell(
 
     llm_shell_ids = {p.id for p in llm_points if p.archived}
     cand_llms = [p for p in llm_points if p.id in llm_shell_ids] or llm_points
-    cand_hws = shell_hw or systems
+    # Evaluate ALL systems (not just shell_hw) so every viable (LLM, compute) pair is scored
+    cand_hws = systems
 
     raw_pairs: list[dict[str, Any]] = []
     for llm in cand_llms:
@@ -1484,7 +1627,25 @@ def compute_dual_shell(
                 }
             )
 
-    raw_pairs.sort(key=lambda r: (r["distance"], -r["value_score"]))
+    # Score ALL viable fitting (LLM, compute) pairs for Hosted Performance Index & Host Efficiency Index
+    if raw_pairs:
+        p_intel_n = _minmax_0_100([float(r["llm_score"]) for r in raw_pairs])
+        p_tok_n = _minmax_0_100([math.log10(max(float(r["est_tok_s"]), 0.1)) for r in raw_pairs])
+        for idx_p, r in enumerate(raw_pairs):
+            pair_h_idx = round(0.65 * p_intel_n[idx_p] + 0.35 * p_tok_n[idx_p], 1)
+            tco_mo_p = float(r["tco_monthly_usd"] or 0.0)
+            r["hw_hosted_perf_index"] = pair_h_idx
+            r["hw_host_eff_index"] = (
+                round(pair_h_idx / (tco_mo_p / 100.0), 1) if tco_mo_p > 0 else None
+            )
+
+    raw_pairs.sort(
+        key=lambda r: (
+            -(r["hw_host_eff_index"] if r["hw_host_eff_index"] is not None else -1.0),
+            -(r["hw_hosted_perf_index"] if r["hw_hosted_perf_index"] is not None else -1.0),
+            r["distance"],
+        )
+    )
     if not raw_pairs:
         return {
             "systems": hw_dicts,
@@ -1493,17 +1654,18 @@ def compute_dual_shell(
             "llm_indices": llm_metric_by_id,
             "index_breakdown": index_breakdown,
             "pairs": [],
+            "total_viable_pairs": 0,
             "near_tie_threshold": None,
             "context_k": ctx_k,
             "kwh_rate": rate,
         }
 
-    best_dist = raw_pairs[0]["distance"]
+    best_dist = min(r["distance"] for r in raw_pairs)
     threshold = round(best_dist * (1.0 + near_tie_ratio), 4)
-    top_pairs = raw_pairs[:max_pairs]
-    for rank, pair in enumerate(top_pairs, start=1):
+    for rank, pair in enumerate(raw_pairs, start=1):
         pair["rank"] = rank
         pair["near_tie"] = pair["distance"] <= threshold
+    top_pairs = raw_pairs
 
     pca = {
         "llm": _pca_2d(

@@ -140,7 +140,7 @@ function renderFrontier(d) {
   renderReplacements(d);
 }
 
-let selectedPairIdx = null;
+let selectedPairIdx = null, showAllPairs = false;
 let hwCtxK = 8, hwKwhRate = 0.40, hwWeightMode = "anderson";
 function renderHardware(hw) {
   const wrap = $("#hw-pairs-wrap"), tbl = $("#hw-pairs-table"), hwTbl = $("#hwtable");
@@ -155,14 +155,20 @@ function renderHardware(hw) {
     .filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb))
     .sort((a, b) => (b.hw_host_eff_index ?? -1) - (a.hw_host_eff_index ?? -1) || (b.hw_hosted_perf_index ?? -1) - (a.hw_hosted_perf_index ?? -1));
   hw._sortedPairs = pairs;
+  const visiblePairs = showAllPairs ? pairs : pairs.slice(0, 10);
   const ties = pairs.filter((p) => p.near_tie).length;
   const ctxLabel = hw.context_k ? `${hw.context_k}k ctx` : `${hwCtxK}k ctx`;
   const kwhLabel = hw.kwh_rate != null ? `$${Number(hw.kwh_rate).toFixed(2)}/kWh` : `$${hwKwhRate.toFixed(2)}/kWh`;
-  $("#hw-pairs-sub").textContent = pairs.length
-    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · sorted by Host Efficiency Index · ${ties} near-tie${ties === 1 ? "" : "s"} · hover/click row to highlight)`
+  const toggleBtn = pairs.length > 10
+    ? ` <button type="button" class="btn" id="toggle-all-pairs" style="margin-left:8px;padding:2px 8px;font-size:11.5px">${showAllPairs ? "Show top 10 ▴" : `Show all ${pairs.length} viable pairs ▾`}</button>`
+    : "";
+  $("#hw-pairs-sub").innerHTML = pairs.length
+    ? `Viable fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · sorted by Host Efficiency Index · ${pairs.length} total viable, ${ties} near-tie${ties === 1 ? "" : "s"})${toggleBtn}`
     : `No hardware system fits the currently scored models at ${ctxLabel}.`;
+  const tbtn = $("#toggle-all-pairs");
+  if (tbtn) tbtn.addEventListener("click", () => { showAllPairs = !showAllPairs; renderHardware(hw); });
   tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>LLM Idx</th><th>Compute Hardware</th><th>Comp Idx</th><th>Host Idx</th><th title="Hosted Performance Index per $100/mo of 3-yr TCO">Host Eff</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>Break-even</th></tr>` +
-    pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
+    visiblePairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${i + 1}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
       `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
       `<td><b>${p.llm_ai_perf_index ?? "—"}</b></td>` +
@@ -200,109 +206,145 @@ function valColor(t) {
   return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
 }
 
-let lastPcaMap = new Map();
-function renderPcaPlot(title, pca, gradId, kind) {
-  if (!pca || !pca.points || !pca.points.length) return "";
-  const W = 560, H = 400, pad = 48;
-  const xs = pca.points.map((p) => p.pc1), ys = pca.points.map((p) => p.pc2);
-  const maxR = Math.max(1.2, ...xs.map(Math.abs), ...ys.map(Math.abs)) * 1.18;
-  const x0 = -maxR, x1 = maxR, y0 = -maxR, y1 = maxR;
-  const sx = (v) => pad + ((v - x0) / (x1 - x0)) * (W - 2 * pad);
-  const sy = (v) => H - pad - ((v - y0) / (y1 - y0)) * (H - 2 * pad);
-  const vr = pca.value_range || [0, 100];
-  const span = Math.max(vr[1] - vr[0], 0.01);
+const pcaViews = {};
+function drawPca3D(canvas, pca, kind, st) {
+  if (!canvas || !pca || !pca.points || !pca.points.length) return;
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth || 520, H = canvas.clientHeight || 400;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const css = (n) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
+  const ink = css("--text-secondary"), border = css("--border"), fg = css("--text-primary"), surf = css("--surface-1");
 
-  // Biplot feature-loading arrows scaled to ~72% of plot radius
+  const pts = pca.points;
+  const maxR = Math.max(1.2, ...pts.flatMap((p) => [Math.abs(p.pc1), Math.abs(p.pc2), Math.abs(p.pc3 || 0)])) * 1.15;
+  const cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+  const scale = Math.min(W, H) * 0.36, D = 3.6;
+  const proj = (x, y, z) => {
+    const nx = x / maxR, ny = y / maxR, nz = z / maxR;
+    const x1 = nx * cy - ny * sy, y1 = nx * sy + ny * cy;
+    const up = nz * cp - y1 * sp, depth = nz * sp + y1 * cp;
+    const f = D / (D + depth);
+    return [W / 2 + x1 * f * scale, H / 2 - up * f * scale, depth];
+  };
+  const line = (a, b, col, w, dash) => {
+    g.strokeStyle = col; g.lineWidth = w || 1; g.setLineDash(dash || []);
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]);
+  };
+
+  // 3D PC1 / PC2 / PC3 axes
+  const ve = pca.var_explained || [0, 0, 0];
+  const orig = proj(0, 0, 0);
+  const axDefs = [
+    [[maxR, 0, 0], [-maxR, 0, 0], `PC1 (${ve[0] || 0}%)`],
+    [[0, maxR, 0], [0, -maxR, 0], `PC2 (${ve[1] || 0}%)`],
+    [[0, 0, maxR], [0, 0, -maxR], `PC3 (${ve[2] || 0}%)`],
+  ];
+  g.font = "600 10.5px system-ui, sans-serif";
+  for (const [pos, neg, lbl] of axDefs) {
+    const p1 = proj(...pos), p0 = proj(...neg);
+    line(p0, p1, border, 1, [3, 3]);
+    g.fillStyle = ink; g.textAlign = "center"; g.fillText(lbl, p1[0], p1[1] - 6);
+  }
+
+  // Biplot feature-loading vectors in 3D
   const arrowScale = maxR * 0.72;
-  const ox = sx(0), oy = sy(0);
-  const arrows = (pca.loadings || []).map((l) => {
-    const ax = sx(l.pc1 * arrowScale), ay = sy(l.pc2 * arrowScale);
-    const lx = sx(l.pc1 * arrowScale * 1.14), ly = sy(l.pc2 * arrowScale * 1.14);
-    const anchor = l.pc1 > 0.15 ? "start" : l.pc1 < -0.15 ? "end" : "middle";
-    return `<line x1="${ox.toFixed(1)}" y1="${oy.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke="var(--text-secondary)" stroke-width="1.3" opacity="0.5" marker-end="url(#${gradId}-arr)"/>` +
-      `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10.5" font-weight="500" opacity="0.85">${esc(l.feature)}</text>`;
-  }).join("");
+  g.font = "500 10px system-ui, sans-serif";
+  for (const l of pca.loadings || []) {
+    const tip = proj((l.pc1 || 0) * arrowScale, (l.pc2 || 0) * arrowScale, (l.pc3 || 0) * arrowScale);
+    const lblP = proj((l.pc1 || 0) * arrowScale * 1.15, (l.pc2 || 0) * arrowScale * 1.15, (l.pc3 || 0) * arrowScale * 1.15);
+    g.globalAlpha = 0.55;
+    line(orig, tip, ink, 1.3);
+    g.fillStyle = ink; g.textAlign = "center"; g.fillText(l.feature, lblP[0], lblP[1]);
+    g.globalAlpha = 1;
+  }
 
-  const dots = pca.points.map((p) => {
-    const col = valColor(((p.value ?? 50) - vr[0]) / span);
-    const key = `${kind}:${p.id}`;
-    lastPcaMap.set(key, { kind, p, label: pca.value_label || "Value" });
-    const r = p.on_shell ? 7 : 5;
-    const sw = p.on_shell ? 2.2 : 1.2;
-    const stroke = p.on_shell ? "var(--text-primary)" : "var(--surface-1)";
-    return `<circle class="pca-dot" data-pca-key="${esc(key)}" data-item-id="${esc(p.id)}" cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${r}" ` +
-      `fill="${col}" fill-opacity="${p.on_shell ? 0.95 : 0.7}" stroke="${stroke}" stroke-width="${sw}"/>`;
-  }).join("");
+  // Project and depth-sort points
+  const vr = pca.value_range || [0, 100], span = Math.max(vr[1] - vr[0], 0.01);
+  const screen = pts.map((p) => ({ p, s: proj(p.pc1, p.pc2, p.pc3 || 0), col: valColor(((p.value ?? 50) - vr[0]) / span) }))
+    .sort((a, b) => b.s[2] - a.s[2]);
+  st.screen = screen;
+  for (const item of screen) {
+    const { p, s, col } = item;
+    const isHov = st.hover && st.hover.p.id === p.id;
+    const r = (p.on_shell ? 6.5 : 4.8) + (isHov ? 2.2 : 0);
+    g.beginPath(); g.arc(s[0], s[1], r, 0, Math.PI * 2);
+    g.fillStyle = col; g.globalAlpha = p.on_shell || isHov ? 0.96 : 0.72; g.fill();
+    g.globalAlpha = 1;
+    g.lineWidth = isHov ? 2.6 : p.on_shell ? 1.8 : 1;
+    g.strokeStyle = isHov ? css("--series-2") : p.on_shell ? fg : surf;
+    g.stroke();
+  }
+}
 
-  const ve = pca.var_explained || [0, 0];
+function mountPca3D(canvas, pca, kind) {
+  const st = pcaViews[kind] || (pcaViews[kind] = { yaw: -0.58, pitch: 0.34, drag: null, hover: null, screen: [] });
+  st.pca = pca; st.canvas = canvas;
+  drawPca3D(canvas, pca, kind, st);
+  if (canvas.dataset.bound) return;
+  canvas.dataset.bound = "1";
+  const tip = $("#pcatip");
+  canvas.addEventListener("pointerdown", (e) => { st.drag = [e.clientX, e.clientY, st.yaw, st.pitch]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", (e) => {
+    if (st.drag) {
+      st.yaw = st.drag[2] + (e.clientX - st.drag[0]) * 0.008;
+      st.pitch = Math.max(-1.4, Math.min(1.4, st.drag[3] + (e.clientY - st.drag[1]) * 0.008));
+      st.hover = null; if (tip) tip.style.display = "none";
+      drawPca3D(canvas, st.pca, kind, st); return;
+    }
+    const rect = canvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+    let best = null, bd = 14;
+    for (const item of st.screen || []) { const dd = Math.hypot(item.s[0] - x, item.s[1] - y); if (dd < bd) { bd = dd; best = item; } }
+    if (best !== st.hover) {
+      st.hover = best;
+      highlightRugTicks(best ? best.p.id : null);
+      drawPca3D(canvas, st.pca, kind, st);
+    }
+    if (best && tip) {
+      const p = best.p, label = (st.pca && st.pca.value_label) || "Value";
+      tip.innerHTML = kind === "hw"
+        ? `<b>${esc(p.name)}</b>${p.vendor ? ` (${esc(p.vendor)})` : ""}<br>${esc(label)}: <b>${p.value}</b> · Usable VRAM: ${p.vram_gb ?? "—"} GB<br>` +
+          (p.best_model_name ? `Best-fit: ${esc(p.best_model_name)} (~${p.tok_s ?? "—"} tok/s)<br>` : "") +
+          `3-yr TCO: ${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"} · PC=(${p.pc1}, ${p.pc2}, ${p.pc3 ?? 0})`
+        : `<b>${esc(p.name)}</b><br>${esc(label)}: <b>${p.value}</b> · Score: ${p.score ?? "—"}<br>` +
+          `Req VRAM: ${p.vram_gb ?? "—"} GB · PC=(${p.pc1}, ${p.pc2}, ${p.pc3 ?? 0})`;
+      tip.style.display = "block";
+      tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 280) + "px";
+      tip.style.top = Math.max(8, e.clientY - 12) + "px";
+    } else if (tip) tip.style.display = "none";
+  });
+  const end = () => { st.drag = null; };
+  canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("pointerleave", () => { st.hover = null; if (tip) tip.style.display = "none"; highlightRugTicks(null); drawPca3D(canvas, st.pca, kind, st); });
+}
+
+function renderPcaCard(title, pca, gradId, cid) {
+  if (!pca || !pca.points || !pca.points.length) return "";
+  const vr = pca.value_range || [0, 100];
   return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">` +
     `<span style="font-weight:600;font-size:13.5px">${esc(title)}</span>` +
     `<span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">` +
     `${esc(pca.value_label || "Value")}: ${vr[0]}` +
     `<svg width="78" height="10" viewBox="0 0 78 10"><defs><linearGradient id="${gradId}" x1="0" x2="1"><stop offset="0%" stop-color="#3b4cc0"/><stop offset="50%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs><rect width="78" height="10" rx="3" fill="url(#${gradId})"/></svg>` +
     `${vr[1]}</span></div>` +
-    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:400px;display:block;border:1px solid var(--border);border-radius:10px;background:var(--surface-1)">` +
-    `<defs><marker id="${gradId}-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--text-secondary)" opacity="0.6"/></marker></defs>` +
-    `<line x1="${pad}" y1="${oy.toFixed(1)}" x2="${W - pad}" y2="${oy.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
-    `<line x1="${ox.toFixed(1)}" y1="${pad}" x2="${ox.toFixed(1)}" y2="${H - pad}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
-    `${arrows}${dots}` +
-    `<text x="${W / 2}" y="${H - 12}" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5" font-weight="500">PC1 (${ve[0]}% variance explained)</text>` +
-    `<text x="15" y="${H / 2}" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5" font-weight="500" transform="rotate(-90 15 ${H / 2})">PC2 (${ve[1]}% variance explained)</text></svg></div>`;
+    `<canvas id="${cid}" style="width:100%;height:400px;display:block;border:1px solid var(--border);border-radius:10px;background:var(--surface-1);cursor:grab;touch-action:none"></canvas></div>`;
 }
 
 function renderPca(pca) {
   const el = $("#pca-grid");
   if (!el || !pca) return;
-  lastPcaMap = new Map();
-  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "pca-grad-llm", "llm") +
-    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "pca-grad-hw", "hw");
+  if (!$("#pca-llm-c")) {
+    el.innerHTML = renderPcaCard("LLMs (3D PCA · drag to rotate)", pca.llm, "pca-grad-llm", "pca-llm-c") +
+      renderPcaCard("Compute Hardware (3D PCA · drag to rotate)", pca.hw, "pca-grad-hw", "pca-hw-c");
+  }
+  mountPca3D($("#pca-llm-c"), pca.llm, "llm");
+  mountPca3D($("#pca-hw-c"), pca.hw, "hw");
 }
 
-function bindPcaTooltips() {
-  const grid = $("#pca-grid"), tip = $("#pcatip");
-  if (!grid || !tip) return;
-  let activeDot = null;
-  grid.addEventListener("mouseover", (e) => {
-    const dot = e.target.closest(".pca-dot");
-    if (!dot) return;
-    const rec = lastPcaMap.get(dot.dataset.pcaKey);
-    if (!rec) return;
-    if (activeDot && activeDot !== dot) activeDot.classList.remove("active");
-    activeDot = dot;
-    dot.classList.add("active");
-    highlightRugTicks(dot.dataset.itemId);
-    const { kind, p, label } = rec;
-    if (kind === "hw") {
-      tip.innerHTML = `<b>${esc(p.name)}</b>${p.vendor ? ` (${esc(p.vendor)})` : ""}<br>` +
-        `${esc(label)}: <b>${p.value}</b> · Usable VRAM: ${p.vram_gb ?? "—"} GB<br>` +
-        (p.best_model_name ? `Best-fit: ${esc(p.best_model_name)} (~${p.tok_s ?? "—"} tok/s)<br>` : "") +
-        `3-yr TCO: ${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"} · PC1=${p.pc1}, PC2=${p.pc2}<br>` +
-        `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"}`;
-    } else {
-      tip.innerHTML = `<b>${esc(p.name)}</b><br>` +
-        `${esc(label)}: <b>${p.value}</b> · Score: ${p.score ?? "—"}<br>` +
-        `Req VRAM: ${p.vram_gb ?? "—"} GB · PC1=${p.pc1}, PC2=${p.pc2}<br>` +
-        `${p.on_shell ? "On LLM frontier" : "Inside shell"}`;
-    }
-    tip.style.display = "block";
-    tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 280) + "px";
-    tip.style.top = Math.max(8, e.clientY - 12) + "px";
-  });
-  grid.addEventListener("mousemove", (e) => {
-    if (tip.style.display === "block") {
-      tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 280) + "px";
-      tip.style.top = Math.max(8, e.clientY - 12) + "px";
-    }
-  });
-  grid.addEventListener("mouseout", (e) => {
-    const dot = e.target.closest(".pca-dot");
-    if (!dot) return;
-    dot.classList.remove("active");
-    activeDot = null;
-    tip.style.display = "none";
-    highlightRugTicks(null);
-  });
-}
+function bindPcaTooltips() {}
 
 function renderRugStrip(strip, color) {
   const W = 220, H = 22;
@@ -617,15 +659,22 @@ function updateScanLive() {
   const el = $("#scan-live");
   if (!el || !lastScan) return;
   const st = lastScan.live_status || { active: false, phase: "idle" };
-  const nextEpoch = lastScan.next_scan_epoch || (lastScan.epoch + lastScan.interval_hours * 3600);
-  const rem = nextEpoch - Date.now() / 1000;
+  const intervalS = Math.max(60, (lastScan.interval_hours || 24) * 3600);
+  const nextEpoch = lastScan.next_scan_epoch || (lastScan.epoch + intervalS);
+  const rem = Math.max(0, nextEpoch - Date.now() / 1000);
+  const frac = Math.max(0, Math.min(1, 1 - rem / intervalS));
+  const R = 17, C = 2 * Math.PI * R, off = (C * (1 - frac)).toFixed(1);
+  const ring = `<svg width="44" height="44" viewBox="0 0 44 44" style="vertical-align:middle;flex-shrink:0">` +
+    `<circle cx="22" cy="22" r="${R}" fill="none" stroke="var(--border)" stroke-width="4"/>` +
+    `<circle cx="22" cy="22" r="${R}" fill="none" stroke="${st.active ? "var(--series-2)" : "var(--series-1)"}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off}" transform="rotate(-90 22 22)"/>` +
+    `<text x="22" y="25" text-anchor="middle" font-size="8.5" font-weight="600" fill="var(--text-primary)">${Math.round(frac * 100)}%</text></svg>`;
   if (st.active) {
     const pct = st.total > 0 ? ` (${st.done}/${st.total})` : "";
     const phaseLabel = st.phase === "hardware" ? "Compute hardware" : "LLMs";
-    el.innerHTML = `<span class="badge b-active">Scanning ${phaseLabel}</span> ${esc(st.source || "working…")}${pct}`;
+    el.innerHTML = `<div style="display:inline-flex;align-items:center;gap:10px">${ring}<div><span class="badge b-active">Scanning ${phaseLabel}</span> ${esc(st.source || "working…")}${pct}</div></div>`;
   } else {
-    el.innerHTML = `<span class="badge b-done">Idle</span> Next scheduled scan in <b>${fmtCountdown(rem)}</b>` +
-      (lastScan.next_scan_at ? ` (${esc(lastScan.next_scan_at.replace("T", " "))})` : "");
+    el.innerHTML = `<div style="display:inline-flex;align-items:center;gap:10px">${ring}<div><span class="badge b-done">Idle</span> Next scan in <b>${fmtCountdown(rem)}</b>` +
+      (lastScan.next_scan_at ? `<div class="sub" style="font-size:11px">Scheduled: ${esc(lastScan.next_scan_at.replace("T", " "))}</div>` : "") + `</div></div>`;
   }
 }
 function renderScan(r) {
