@@ -290,7 +290,7 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "2× NVIDIA RTX 5090 (64 GB)",
         False,
         "configure-to-order",
-        "https://system76.com/desktops/mega",
+        "https://system76.com/desktops",
     ),
     _sys(
         "puget-rtx-pro-6000-96",
@@ -489,7 +489,7 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "NVIDIA RTX 5070 Ti (16 GB)",
         False,
         "in-stock",
-        "https://www.amazon.com/s?k=rtx+5070+ti+gaming+pc",
+        "https://www.amazon.com/s?k=iBUYPOWER+Y60+RTX+5070+Ti+gaming+pc",
     ),
     _sys(
         "walmart-skytech-prism-rtx5070ti-16",
@@ -525,7 +525,7 @@ AUTHORITATIVE_CATALOG: tuple[HardwareSystem, ...] = (
         "NVIDIA RTX 5060 Ti (16 GB)",
         False,
         "in-stock",
-        "https://www.target.com/c/gaming-desktops-computers-office-electronics/-/N-5xt78",
+        "https://www.target.com/s?searchTerm=ibuypower+slate+gaming+desktop",
     ),
 )
 
