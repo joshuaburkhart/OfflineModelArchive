@@ -1438,6 +1438,15 @@ def compute_dual_shell(
             )
 
             tco = compute_tco_and_breakeven(hw, est_tok_s, kwh_rate=rate)
+            hw_hosted_idx = next(
+                (d["hosted_perf_index"] for d in hw_dicts if d["id"] == hw.id), None
+            )
+            tco_mo = float(tco["tco_monthly_usd"] or 0.0)
+            host_eff_idx = (
+                round(float(hw_hosted_idx) / (tco_mo / 100.0), 1)
+                if hw_hosted_idx is not None and tco_mo > 0
+                else None
+            )
             value_score = round((ai_idx + c_idx) / max(tco_3yr / 1000.0, 0.5), 2)
             raw_pairs.append(
                 {
@@ -1461,9 +1470,8 @@ def compute_dual_shell(
                     "hw_fp16_tflops": hw.fp16_tflops,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
                     "hw_compute_perf_index": c_idx,
-                    "hw_hosted_perf_index": next(
-                        (d["hosted_perf_index"] for d in hw_dicts if d["id"] == hw.id), None
-                    ),
+                    "hw_hosted_perf_index": hw_hosted_idx,
+                    "hw_host_eff_index": host_eff_idx,
                     "est_tok_s": est_tok_s,
                     "est_ttft_s": est_ttft_s,
                     "vram_headroom_gb": headroom_gb,

@@ -153,22 +153,23 @@ function renderHardware(hw) {
   const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
   const pairs = (hw.pairs || [])
     .filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb))
-    .sort((a, b) => (b.hw_hosted_perf_index ?? -1) - (a.hw_hosted_perf_index ?? -1) || a.distance - b.distance);
+    .sort((a, b) => (b.hw_host_eff_index ?? -1) - (a.hw_host_eff_index ?? -1) || (b.hw_hosted_perf_index ?? -1) - (a.hw_hosted_perf_index ?? -1));
   hw._sortedPairs = pairs;
   const ties = pairs.filter((p) => p.near_tie).length;
   const ctxLabel = hw.context_k ? `${hw.context_k}k ctx` : `${hwCtxK}k ctx`;
   const kwhLabel = hw.kwh_rate != null ? `$${Number(hw.kwh_rate).toFixed(2)}/kWh` : `$${hwKwhRate.toFixed(2)}/kWh`;
   $("#hw-pairs-sub").textContent = pairs.length
-    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · ${ties} near-tie${ties === 1 ? "" : "s"} · hover/click row to highlight)`
+    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · sorted by Host Efficiency Index · ${ties} near-tie${ties === 1 ? "" : "s"} · hover/click row to highlight)`
     : `No hardware system fits the currently scored models at ${ctxLabel}.`;
-  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>LLM Idx</th><th>Compute Hardware</th><th>Comp Idx</th><th>Host Idx</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>Break-even</th></tr>` +
+  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>LLM Idx</th><th>Compute Hardware</th><th>Comp Idx</th><th>Host Idx</th><th title="Hosted Performance Index per $100/mo of 3-yr TCO">Host Eff</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>Break-even</th></tr>` +
     pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
-      `<td>${p.rank}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
+      `<td>${i + 1}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
       `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
       `<td><b>${p.llm_ai_perf_index ?? "—"}</b></td>` +
       `<td>${link(p.hw_name, p.hw_source_url)}</td>` +
       `<td><b>${p.hw_compute_perf_index ?? "—"}</b></td>` +
       `<td><b>${p.hw_hosted_perf_index ?? "—"}</b></td>` +
+      `<td><b>${p.hw_host_eff_index ?? "—"}</b></td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
       `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb}/${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb})</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
