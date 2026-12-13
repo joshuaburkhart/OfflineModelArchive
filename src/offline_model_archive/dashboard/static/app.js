@@ -324,11 +324,29 @@ function renderCorrTable(labels, mat) {
   return `<table class="t" style="max-width:300px;font-size:11px;margin:6px 0">${hdr}${rows}</table>`;
 }
 
+const EQUATIONS_HTML = `<div class="eq-grid">
+  <div class="eq-box"><div class="eq-title">1. Z-Score Standardization &amp; Scaling</div>
+    <div class="math"><var>z</var><sub><var>ij</var></sub> = (<var>x</var><sub><var>ij</var></sub> − μ<sub><var>j</var></sub>) / σ<sub><var>j</var></sub></div>
+    <div class="math">Index<sub><var>i</var></sub> = clip(50 + 15 · Σ<sub><var>j</var></sub> <var>w</var><sub><var>j</var></sub> <var>z</var><sub><var>ij</var></sub>, 0, 100)</div>
+    <div class="sub" style="font-size:11px">Skewed physical inputs (BW, TFLOPS, GB/s/W, active-param eff, tok/s) are log-transformed before z-scoring.</div></div>
+  <div class="eq-box"><div class="eq-title">2. Anderson (2008) Inverse-Covariance Weights</div>
+    <div class="math"><b>w</b> = (Σ + 0.05·<b>I</b>)<sup>−1</sup><b>1</b> / (<b>1</b><sup>T</sup>(Σ + 0.05·<b>I</b>)<sup>−1</sup><b>1</b>)</div>
+    <div class="sub" style="font-size:11px">Downweights redundant correlated components; toggle <b>Manual</b> for fixed domain weights (LLM 60/20/20, HW 50/25/25).</div></div>
+  <div class="eq-box"><div class="eq-title">3. Strict VRAM Fit Gate &amp; Hosted Performance Index</div>
+    <div class="math">usable_vram(<var>h</var>) ≥ required_vram(<var>m</var>, <var>L</var>)</div>
+    <div class="math">HostIdx(<var>m</var>, <var>h</var>) = 0.65·<var>I</var><sub>norm</sub>(<var>m</var>) + 0.35·<var>S</var><sub>norm</sub>(log<sub>10</sub>(tok/s(<var>m</var>, <var>h</var>)))</div>
+    <div class="sub" style="font-size:11px">where tok/s = BW<sub>eff</sub> / (ActiveBytes + KVBytes) at context <var>L</var> ∈ {8k, 32k, 128k}.</div></div>
+  <div class="eq-box"><div class="eq-title">4. 3-Year Monthly TCO &amp; Host Efficiency Index</div>
+    <div class="math">TCO<sub>mo</sub>(<var>h</var>) = Price(<var>h</var>)/36 + Power<sub>mo</sub>(<var>h</var>, $/kWh)</div>
+    <div class="math">HostEff(<var>m</var>, <var>h</var>) = HostIdx(<var>m</var>, <var>h</var>) / (TCO<sub>mo</sub>(<var>h</var>) / 100)</div>
+    <div class="sub" style="font-size:11px">Hosted Performance Index points per $100/mo of 3-yr TCO (4 h/day active + 20 h/day idle).</div></div>
+</div>`;
+
 function renderIndicesCard(bd) {
   const el = $("#indices-body");
   if (!el || !bd) return;
   const alphaBadge = (a) => a != null ? `<span class="badge b-done">Cronbach's α = ${a.toFixed(3)}</span>` : `<span class="badge b-deferred">α: n/a</span>`;
-  el.innerHTML =
+  el.innerHTML = EQUATIONS_HTML +
     `<div style="margin-bottom:14px"><div class="sub" style="margin-bottom:4px"><b>${esc(bd.llm_formula)}</b> ${alphaBadge(bd.llm_cronbach_alpha)}</div>` +
     (bd.llm_strips || []).map((s) => renderRugStrip(s, "var(--series-1)")).join("") +
     renderCorrTable(bd.llm_corr_labels, bd.llm_corr) + `</div>` +
