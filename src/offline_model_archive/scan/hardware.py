@@ -713,19 +713,25 @@ def _median(vals: list[float]) -> float:
 
 
 def _pca_2d(
-    rows: list[tuple[str, str, bool, str, list[float]]],
+    rows: list[tuple[str, str, bool, str, float, list[float]]],
     feature_names: list[str],
+    value_label: str,
 ) -> dict[str, Any]:
     """Lightweight stdlib 2D PCA via power iteration on the standardized covariance matrix."""
     n = len(rows)
     d = len(feature_names)
     if n < 2 or d < 2:
-        return {"points": [], "var_explained": [0.0, 0.0], "loadings": []}
+        return {
+            "points": [],
+            "var_explained": [0.0, 0.0],
+            "loadings": [],
+            "value_label": value_label,
+        }
 
     # Standardize columns (mean 0, std 1)
-    means = [sum(r[4][j] for r in rows) / n for j in range(d)]
-    stds = [math.sqrt(sum((r[4][j] - means[j]) ** 2 for r in rows) / n) or 1.0 for j in range(d)]
-    X = [[(r[4][j] - means[j]) / stds[j] for j in range(d)] for r in rows]
+    means = [sum(r[5][j] for r in rows) / n for j in range(d)]
+    stds = [math.sqrt(sum((r[5][j] - means[j]) ** 2 for r in rows) / n) or 1.0 for j in range(d)]
+    X = [[(r[5][j] - means[j]) / stds[j] for j in range(d)] for r in rows]
 
     # Covariance matrix C (d x d)
     C = [[sum(X[i][a] * X[i][b] for i in range(n)) / n for b in range(d)] for a in range(d)]
@@ -745,8 +751,10 @@ def _pca_2d(
     C2 = [[C[i][j] - lam1 * v1[i] * v1[j] for j in range(d)] for i in range(d)]
     lam2, v2 = _power_iter(C2)
 
+    vals = [r[4] for r in rows]
+    v_lo, v_hi = min(vals), max(vals)
     pts = []
-    for i, (iid, name, on_shell, url, _) in enumerate(rows):
+    for i, (iid, name, on_shell, url, val, _) in enumerate(rows):
         pc1 = sum(X[i][j] * v1[j] for j in range(d))
         pc2 = sum(X[i][j] * v2[j] for j in range(d))
         pts.append(
@@ -755,6 +763,7 @@ def _pca_2d(
                 "name": name,
                 "on_shell": on_shell,
                 "source_url": url,
+                "value": round(val, 1),
                 "pc1": round(pc1, 3),
                 "pc2": round(pc2, 3),
             }
@@ -767,6 +776,8 @@ def _pca_2d(
         "points": pts,
         "var_explained": [round(100.0 * lam1 / total_var, 1), round(100.0 * lam2 / total_var, 1)],
         "loadings": loadings,
+        "value_label": value_label,
+        "value_range": [round(v_lo, 1), round(v_hi, 1)],
     }
 
 
@@ -1212,6 +1223,7 @@ def compute_dual_shell(
                     m["name"],
                     m["id"] in llm_shell_ids,
                     urls.get(m["id"], ""),
+                    float(m["ai_perf_index"]),
                     [
                         float(m["intel_norm"]),
                         float(m["kv_eff_norm"]),
@@ -1222,6 +1234,7 @@ def compute_dual_shell(
                 for m in llm_metrics
             ],
             ["Intelligence", "KV eff", "Active-param eff", "log VRAM"],
+            "AI Performance Index",
         ),
         "hw": _pca_2d(
             [
@@ -1230,6 +1243,11 @@ def compute_dual_shell(
                     d["name"],
                     bool(d["on_shell"]),
                     str(d.get("source_url") or ""),
+                    float(
+                        d["hosted_perf_index"]
+                        if d.get("hosted_perf_index") is not None
+                        else d["compute_perf_index"]
+                    ),
                     [
                         math.log10(max(float(d["mem_bw_gbs"]), 1.0)),
                         math.log10(max(float(d["fp16_tflops"]), 0.1)),
@@ -1241,6 +1259,7 @@ def compute_dual_shell(
                 for d in hw_dicts
             ],
             ["Decode BW", "FP16 TFLOPS", "GB/s/W", "Usable VRAM", "3-yr TCO"],
+            "Hosted Performance Index",
         ),
     }
 

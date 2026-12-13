@@ -186,7 +186,17 @@ function renderHardware(hw) {
   renderPca(hw.pca);
 }
 
-function renderPcaPlot(title, pca, color) {
+function valColor(t) {
+  // Continuous 3-stop perceptual gradient: indigo (#3b4cc0) -> teal (#14b8a6) -> gold (#f59e0b)
+  const u = Math.max(0, Math.min(1, t));
+  const c0 = u < 0.5 ? [59, 76, 192] : [20, 184, 166];
+  const c1 = u < 0.5 ? [20, 184, 166] : [245, 158, 11];
+  const f = u < 0.5 ? u * 2 : (u - 0.5) * 2;
+  const rgb = c0.map((a, i) => Math.round(a + (c1[i] - a) * f));
+  return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+}
+
+function renderPcaPlot(title, pca, gradId) {
   if (!pca || !pca.points || !pca.points.length) return "";
   const W = 380, H = 220, pad = 28;
   const xs = pca.points.map((p) => p.pc1), ys = pca.points.map((p) => p.pc2);
@@ -194,15 +204,23 @@ function renderPcaPlot(title, pca, color) {
   const y0 = Math.min(...ys) - 0.3, y1 = Math.max(...ys) + 0.3;
   const sx = (v) => pad + ((v - x0) / Math.max(x1 - x0, 0.01)) * (W - 2 * pad);
   const sy = (v) => H - pad - ((v - y0) / Math.max(y1 - y0, 0.01)) * (H - 2 * pad);
-  const dots = pca.points.map((p) =>
-    `<circle cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${p.on_shell ? 5 : 3.5}" ` +
-    `fill="${p.on_shell ? color : "var(--surface-1)"}" stroke="${color}" stroke-width="1.8" style="cursor:pointer">` +
-    `<title>${esc(p.name)} (PC1=${p.pc1}, PC2=${p.pc2}${p.on_shell ? ", frontier" : ""})</title></circle>`
-  ).join("");
+  const vr = pca.value_range || [0, 100];
+  const span = Math.max(vr[1] - vr[0], 0.01);
+  const dots = pca.points.map((p) => {
+    const col = valColor(((p.value ?? 50) - vr[0]) / span);
+    return `<circle cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${p.on_shell ? 5.5 : 4}" ` +
+      `fill="${col}" stroke="var(--surface-1)" stroke-width="1.3" style="cursor:pointer">` +
+      `<title>${esc(p.name)} · ${esc(pca.value_label || "Value")}: ${p.value ?? "—"} (PC1=${p.pc1}, PC2=${p.pc2}${p.on_shell ? ", frontier" : ""})</title></circle>`;
+  }).join("");
   const top1 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc1) - Math.abs(a.pc1)).slice(0, 2).map((l) => `${l.feature} (${l.pc1 > 0 ? "+" : ""}${l.pc1})`).join(", ");
   const top2 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc2) - Math.abs(a.pc2)).slice(0, 2).map((l) => `${l.feature} (${l.pc2 > 0 ? "+" : ""}${l.pc2})`).join(", ");
   const ve = pca.var_explained || [0, 0];
-  return `<div><div style="font-weight:600;margin-bottom:4px">${esc(title)}</div>` +
+  return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;max-width:${W}px">` +
+    `<span style="font-weight:600">${esc(title)}</span>` +
+    `<span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-secondary)">` +
+    `${esc(pca.value_label || "Value")}: ${vr[0]}` +
+    `<svg width="64" height="10" viewBox="0 0 64 10"><defs><linearGradient id="${gradId}" x1="0" x2="1"><stop offset="0%" stop-color="#3b4cc0"/><stop offset="50%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs><rect width="64" height="10" rx="3" fill="url(#${gradId})"/></svg>` +
+    `${vr[1]}</span></div>` +
     `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)">` +
     `<line x1="${pad}" y1="${sy(0).toFixed(1)}" x2="${W - pad}" y2="${sy(0).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
     `<line x1="${sx(0).toFixed(1)}" y1="${pad}" x2="${sx(0).toFixed(1)}" y2="${H - pad}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
@@ -215,8 +233,8 @@ function renderPcaPlot(title, pca, color) {
 function renderPca(pca) {
   const el = $("#pca-grid");
   if (!el || !pca) return;
-  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "var(--series-1)") +
-    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "var(--good)");
+  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "pca-grad-llm") +
+    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "pca-grad-hw");
 }
 
 function renderRugStrip(strip, color) {
