@@ -424,6 +424,32 @@ def _norm(val: float, lo: float, hi: float) -> float:
     return (val - lo) / (hi - lo) - 0.5
 
 
+def usable_vram_gb(hw: HardwareSystem) -> float:
+    """Realistic usable GPU/unified memory (GB) after OS, driver, and CUDA/Metal context reserve.
+
+    - Unified memory: capped at 75% of system RAM (reserving >=25% for OS & host processes).
+    - Discrete GPU: subtracts min(2.0 GB, 8% of VRAM) for driver/CUDA/display context overhead.
+    """
+    if hw.unified_memory:
+        return round(min(hw.vram_gb, hw.system_ram_gb * 0.75), 1)
+    reserve = min(2.0, hw.vram_gb * 0.08)
+    return round(max(0.0, hw.vram_gb - reserve), 1)
+
+
+def required_vram_gb(llm: Point3) -> float:
+    """Realistic runtime memory required for an LLM (GB), adding KV-cache & fragmentation margin.
+
+    ``llm.vram_gb`` already includes weight overhead + minimal 8k context; we add 10% for
+    longer-context KV cache / allocator fragmentation plus 1.0 GB runtime buffer.
+    """
+    return round(llm.vram_gb * 1.10 + 1.0, 1)
+
+
+def fits_on_hardware(llm: Point3, hw: HardwareSystem) -> bool:
+    """Strict monotonic fit constraint: True iff the LLM genuinely fits in usable hardware memory."""
+    return usable_vram_gb(hw) >= required_vram_gb(llm)
+
+
 def compute_dual_shell(
     llm_points: list[Point3],
     systems: list[HardwareSystem],
@@ -439,14 +465,19 @@ def compute_dual_shell(
       - Z: LLM score rises upward from bottom [-0.5, +0.42]; Hardware tok/s index descends
            from top [+0.5, -0.42] (inverted: higher tok/s reaches closer to the LLM shell).
 
-    Consequently, for any valid fit (hw.vram_gb >= llm.vram_gb), smaller 3D Euclidean distance
-    between the two shells directly corresponds to higher combined value (high LLM score +
-    high hardware tok/s + tight VRAM fit + aligned cost/scale tier).
+    Consequently, for any strictly fitting pair (``usable_vram_gb(hw) >= required_vram_gb(llm)``),
+    smaller 3D Euclidean distance between the two shells directly corresponds to higher combined
+    value (high LLM score + high hardware tok/s + tight VRAM fit + aligned cost/scale tier).
     """
     shell_hw = hw_pareto(systems)
     shell_hw_ids = {s.id for s in shell_hw}
     hw_dicts = [
-        {**asdict(s), "on_shell": s.id in shell_hw_ids, "inside_shell": s.id not in shell_hw_ids}
+        {
+            **asdict(s),
+            "usable_vram_gb": usable_vram_gb(s),
+            "on_shell": s.id in shell_hw_ids,
+            "inside_shell": s.id not in shell_hw_ids,
+        }
         for s in systems
     ]
     surface = hw_envelope(systems)
@@ -477,18 +508,20 @@ def compute_dual_shell(
 
     raw_pairs: list[dict[str, Any]] = []
     for llm in cand_llms:
+        req_vram = required_vram_gb(llm)
         lx = _norm(math.log10(max(llm.storage_gb, 0.1)), *llm_x_range)
         ly = _norm(math.log10(max(llm.vram_gb, 0.1)), *shared_y_range)
         lz = _norm(llm.score, *llm_z_range)
         for hw in cand_hws:
-            if hw.vram_gb < llm.vram_gb:
-                continue  # hardware cannot fit this model in VRAM/unified memory
+            avail_vram = usable_vram_gb(hw)
+            if not fits_on_hardware(llm, hw):
+                continue  # strict monotonic fit: never pair an LLM that cannot fit in usable VRAM
             hx = _norm(math.log10(max(hw.price_usd, 1.0)), *hw_x_range)
             hy = _norm(math.log10(max(hw.vram_gb, 0.1)), *shared_y_range)
             # Inverted Z: higher tok/s reaches downward toward the rising LLM shell
             hz = -_norm(hw.tok_per_s_index, *hw_z_range)
             dist = math.sqrt((lx - hx) ** 2 + (ly - hy) ** 2 + (lz - hz) ** 2)
-            headroom_gb = round(hw.vram_gb - llm.vram_gb, 1)
+            headroom_gb = round(avail_vram - req_vram, 1)
             # Combined value summary (higher is better): quality * speed / price
             est_tok_s = round(
                 (hw.mem_bw_gbs * (0.72 if hw.unified_memory else 0.80)) / max(llm.storage_gb, 1.0),
@@ -503,14 +536,17 @@ def compute_dual_shell(
                     "llm_name": llm.name,
                     "llm_score": llm.score,
                     "llm_vram_gb": round(llm.vram_gb, 1),
+                    "llm_required_vram_gb": req_vram,
                     "hw_id": hw.id,
                     "hw_name": hw.name,
                     "hw_vendor": hw.vendor,
                     "hw_price_usd": hw.price_usd,
                     "hw_vram_gb": hw.vram_gb,
+                    "hw_usable_vram_gb": avail_vram,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
                     "est_tok_s": est_tok_s,
                     "vram_headroom_gb": headroom_gb,
+                    "fits": True,
                     "distance": round(dist, 4),
                     "value_score": value_score,
                 }

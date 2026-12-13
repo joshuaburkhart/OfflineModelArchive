@@ -163,6 +163,7 @@ window.Frontier3D = (() => {
         ? [st.highlightPair]
         : d.hardware.pairs.filter((pr) => pr.near_tie || pr.rank === 1);
       for (const pr of pairsToDraw) {
+        if (pr.fits === false || (pr.hw_usable_vram_gb != null && pr.llm_required_vram_gb != null && pr.hw_usable_vram_gb < pr.llm_required_vram_gb)) continue;
         const a = llmById.get(pr.llm_id), b = hwById.get(pr.hw_id);
         if (!a || !b) continue;
         g.lineWidth = st.highlightPair || pr.rank === 1 ? 2.4 : 1.6;

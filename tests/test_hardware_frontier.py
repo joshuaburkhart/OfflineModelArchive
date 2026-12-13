@@ -10,12 +10,15 @@ from offline_model_archive.scan.frontier import Point3
 from offline_model_archive.scan.hardware import (
     AUTHORITATIVE_CATALOG,
     compute_dual_shell,
+    fits_on_hardware,
     hardware_report_path,
     hw_dominates,
     hw_envelope,
     hw_pareto,
     load_hardware_systems,
+    required_vram_gb,
     run_hardware_scan,
+    usable_vram_gb,
 )
 
 
@@ -81,3 +84,27 @@ def test_demo_frontier_includes_hardware_shell() -> None:
     assert d["hardware"]["systems"]
     assert d["hardware"]["surface"]["xs"]
     assert d["hardware"]["pairs"]
+
+
+def test_strict_monotonic_fit_excludes_oversized_and_borderline_llms() -> None:
+    # 24 GB discrete GPU has ~22.1 GB usable VRAM after driver/CUDA reserve.
+    rtx4090 = next(s for s in AUTHORITATIVE_CATALOG if s.id == "dell-precision-rtx4090-24")
+    assert usable_vram_gb(rtx4090) < 24.0
+    # 21.2 GB raw LLM estimate requires ~24.3 GB with KV-cache/runtime overhead -> must NOT fit.
+    borderline = Point3("borderline", "Borderline 21GB", 22.0, 18.3, 21.2)
+    assert required_vram_gb(borderline) > usable_vram_gb(rtx4090)
+    assert not fits_on_hardware(borderline, rtx4090)
+
+    # Oversized LLM (400 GB) must be excluded from ALL pairs when max usable VRAM is 384 GB.
+    oversized = Point3("oversized", "Oversized 400GB", 45.0, 380.0, 400.0)
+    res = compute_dual_shell([borderline, oversized], [rtx4090])
+    assert res["pairs"] == []
+
+    # Across the full catalog, every emitted pair must satisfy usable >= required and fits=True.
+    full = compute_dual_shell([borderline, oversized], list(AUTHORITATIVE_CATALOG))
+    for pair in full["pairs"]:
+        assert pair["fits"] is True
+        assert pair["hw_usable_vram_gb"] >= pair["llm_required_vram_gb"]
+        assert pair["vram_headroom_gb"] >= 0.0
+        assert pair["llm_id"] != "oversized"
+        assert not (pair["llm_id"] == "borderline" and pair["hw_id"] == rtx4090.id)

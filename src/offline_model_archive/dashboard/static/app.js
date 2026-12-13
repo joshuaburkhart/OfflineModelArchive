@@ -148,18 +148,18 @@ function renderHardware(hw) {
     return;
   }
   if (wrap) wrap.style.display = "";
-  const pairs = hw.pairs || [];
+  const pairs = (hw.pairs || []).filter((p) => p.fits !== false && (p.hw_usable_vram_gb == null || p.llm_required_vram_gb == null || p.hw_usable_vram_gb >= p.llm_required_vram_gb));
   const ties = pairs.filter((p) => p.near_tie).length;
   $("#hw-pairs-sub").textContent = pairs.length
-    ? `Closest LLM ↔ Compute Hardware pairs (${ties} near-tie${ties === 1 ? "" : "s"} within 15% of best shell distance · hover or click a row to highlight)`
+    ? `Closest fitting LLM ↔ Compute Hardware pairs (${ties} near-tie${ties === 1 ? "" : "s"} within 15% of best shell distance · hover or click a row to highlight)`
     : "No hardware system fits the currently scored models.";
-  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM fit</th><th>Est. tok/s</th><th>Shell dist</th></tr>` +
+  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM fit (req / usable)</th><th>Est. tok/s</th><th>Shell dist</th></tr>` +
     pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${p.rank}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
       `<td>${esc(p.llm_name)} (${p.llm_score})</td>` +
       `<td>${esc(p.hw_name)}</td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
-      `<td>${p.llm_vram_gb} / ${p.hw_vram_gb} GB</td>` +
+      `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb} / ${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb} GB)</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
       `<td>${p.distance.toFixed(3)}</td></tr>`).join("");
   hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM</th><th>Mem BW</th><th>tok/s idx</th><th>TDP</th><th>Form / Noise</th><th>Frontier</th></tr>` +
