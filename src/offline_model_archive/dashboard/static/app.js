@@ -255,9 +255,9 @@ function drawPca3D(canvas, pca, kind, st) {
   const ink = css("--text-secondary"), border = css("--border"), fg = css("--text-primary"), surf = css("--surface-1");
 
   const pts = pca.points;
-  const maxR = Math.max(1.2, ...pts.flatMap((p) => [Math.abs(p.pc1), Math.abs(p.pc2), Math.abs(p.pc3 || 0)])) * 1.15;
+  const maxR = Math.max(0.8, ...pts.map((p) => Math.hypot(p.pc1, p.pc2, p.pc3 || 0))) * 1.05;
   const cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
-  const scale = Math.min(W, H) * 0.36, D = 3.6;
+  const scale = Math.min(W, H) * 0.46, D = 3.8;
   const proj = (x, y, z) => {
     const nx = x / maxR, ny = y / maxR, nz = z / maxR;
     const x1 = nx * cy - ny * sy, y1 = nx * sy + ny * cy;
@@ -312,6 +312,39 @@ function drawPca3D(canvas, pca, kind, st) {
     g.lineWidth = isHov ? 2.6 : p.on_shell ? 1.8 : 1;
     g.strokeStyle = isHov ? css("--series-2") : p.on_shell ? fg : surf;
     g.stroke();
+  }
+
+  // Lollipop callout labels (short leader line + concise label) with 2D screen-space collision avoidance
+  const boxes = [];
+  const fitsBox = (x, y, w) => {
+    const b = [x, y - 10, x + w, y + 3];
+    if (b[0] < 4 || b[2] > W - 4 || b[1] < 4 || b[3] > H - 4) return false;
+    if (boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return false;
+    boxes.push(b);
+    return true;
+  };
+  const labelOrder = [...screen].sort((a, b) => {
+    const ah = st.hover && st.hover.p.id === a.p.id ? 2 : a.p.on_shell ? 1 : 0;
+    const bh = st.hover && st.hover.p.id === b.p.id ? 2 : b.p.on_shell ? 1 : 0;
+    return bh - ah || a.s[2] - b.s[2];
+  });
+  g.font = "500 9.5px system-ui, sans-serif";
+  for (const { p, s, col } of labelOrder) {
+    const isHov = st.hover && st.hover.p.id === p.id;
+    const shortName = p.name.length > 22 ? p.name.slice(0, 21) + "…" : p.name;
+    const dx = s[0] - W / 2, dy = s[1] - H / 2;
+    const len = Math.hypot(dx, dy) || 1;
+    const lx = s[0] + (dx / len) * 15, ly = s[1] + (dy / len) * 15;
+    const tw = shortName.length * 5.4 + 4;
+    const rightSide = dx >= 0;
+    const tx = rightSide ? lx + 3 : lx - 3 - tw;
+    if (!fitsBox(tx, ly, tw)) continue;
+    g.globalAlpha = isHov ? 1 : 0.78;
+    line([s[0], s[1]], [lx, ly], col, isHov ? 1.5 : 1);
+    g.fillStyle = isHov ? fg : ink;
+    g.textAlign = rightSide ? "left" : "right";
+    g.fillText(shortName, rightSide ? lx + 4 : lx - 4, ly + 3);
+    g.globalAlpha = 1;
   }
 }
 
