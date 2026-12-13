@@ -684,6 +684,86 @@ def _norm(val: float, lo: float, hi: float) -> float:
     return (val - lo) / (hi - lo) - 0.5
 
 
+def _minmax_0_100(vals: list[float]) -> list[float]:
+    if not vals:
+        return []
+    lo, hi = min(vals), max(vals)
+    if hi <= lo:
+        return [50.0 for _ in vals]
+    return [round(100.0 * (v - lo) / (hi - lo), 1) for v in vals]
+
+
+def _median(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+
+def _strip(
+    key: str,
+    label: str,
+    unit: str,
+    items: list[tuple[str, str, float, float]],
+) -> dict[str, Any]:
+    raws = [r for _, _, r, _ in items]
+    return {
+        "key": key,
+        "label": label,
+        "unit": unit,
+        "min": round(min(raws), 2) if raws else 0.0,
+        "median": round(_median(raws), 2) if raws else 0.0,
+        "max": round(max(raws), 2) if raws else 0.0,
+        "ticks": [
+            {"id": iid, "name": name, "raw": round(raw, 2), "norm": round(norm, 1)}
+            for iid, name, raw, norm in items
+        ],
+    }
+
+
+def hw_envelope_aligned(items: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """Staircase frontier surface in aligned space: max compute_perf_index for tco_3yr <= x, usable_vram >= y."""
+    xs = sorted({float(s["tco_3yr_usd"]) for s in items})
+    ys = sorted({float(s["usable_vram_gb"]) for s in items})
+    z = [
+        [
+            max(
+                (
+                    float(s["compute_perf_index"])
+                    for s in items
+                    if float(s["tco_3yr_usd"]) <= x and float(s["usable_vram_gb"]) >= y
+                ),
+                default=None,
+            )
+            for y in ys
+        ]
+        for x in xs
+    ]
+    return {"xs": xs, "ys": ys, "z": z}
+
+
+def llm_envelope_aligned(items: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """Staircase frontier surface in aligned space: max ai_perf_index for req_vram <= x and req_vram <= y."""
+    xs = sorted({float(p["required_vram_gb"]) for p in items})
+    ys = sorted({float(p["required_vram_gb"]) for p in items})
+    z = [
+        [
+            max(
+                (
+                    float(p["ai_perf_index"])
+                    for p in items
+                    if float(p["required_vram_gb"]) <= x and float(p["required_vram_gb"]) <= y
+                ),
+                default=None,
+            )
+            for y in ys
+        ]
+        for x in xs
+    ]
+    return {"xs": xs, "ys": ys, "z": z}
+
+
 def compute_dual_shell(
     llm_points: list[Point3],
     systems: list[HardwareSystem],
@@ -694,52 +774,201 @@ def compute_dual_shell(
     near_tie_ratio: float = 0.15,
     max_pairs: int = 8,
 ) -> dict[str, Any]:
-    """Build hardware frontier payload + closest LLM<->hardware value pairs across the two shells."""
+    """Build aligned 0-100 dual-shell frontier payload + closest fitting LLM<->hardware pairs.
+
+    Both shells are oriented in the SAME direction in the unit cube [-0.5, 0.5]^3:
+      - X: LLM log10(required_vram_gb) aligned with Hardware log10(3-yr TCO $) (lower = cheaper/smaller).
+      - Y: Shared log2(VRAM GB): LLM required_vram_gb vs. Hardware usable_vram_gb.
+      - Z: Shared 0-100 upward performance index:
+           * LLM AI Performance Index (60% intelligence, 20% context/KV eff, 20% active-param eff)
+           * Hardware AI Compute Performance Index (50% log10 mem BW, 25% log10 FP16 TFLOPS, 25% log10 GB/s/W)
+    """
     ctx_k = context_k if context_k in VALID_CONTEXTS_K else DEFAULT_CONTEXT_K
     rate = max(0.0, float(kwh_rate))
     urls = llm_urls or {}
 
+    # --- Hardware 0-100 AI Compute Performance Index ---
     shell_hw = hw_pareto(systems)
     shell_hw_ids = {s.id for s in shell_hw}
-    hw_dicts = [
-        {
-            **asdict(s),
-            "usable_vram_gb": usable_vram_gb(s),
-            "tco_monthly_usd": compute_tco_and_breakeven(s, s.tok_per_s_index, rate)[
-                "tco_monthly_usd"
-            ],
-            "on_shell": s.id in shell_hw_ids,
-            "inside_shell": s.id not in shell_hw_ids,
-        }
-        for s in systems
-    ]
-    surface = hw_envelope(systems)
+    hw_decode_log = [math.log10(max(s.mem_bw_gbs, 1.0)) for s in systems]
+    hw_prefill_log = [math.log10(max(s.fp16_tflops, 0.1)) for s in systems]
+    hw_energy_raw = [s.mem_bw_gbs / max(s.tdp_w, 1) for s in systems]
+    hw_energy_log = [math.log10(max(v, 0.01)) for v in hw_energy_raw]
+
+    hw_decode_n = _minmax_0_100(hw_decode_log)
+    hw_prefill_n = _minmax_0_100(hw_prefill_log)
+    hw_energy_n = _minmax_0_100(hw_energy_log)
+
+    hw_dicts: list[dict[str, Any]] = []
+    hw_index_by_id: dict[str, float] = {}
+    hw_tco3_by_id: dict[str, float] = {}
+    for i, s in enumerate(systems):
+        c_idx = round(0.50 * hw_decode_n[i] + 0.25 * hw_prefill_n[i] + 0.25 * hw_energy_n[i], 1)
+        tco = compute_tco_and_breakeven(s, s.tok_per_s_index, rate)
+        tco_mo = float(tco["tco_monthly_usd"] or 0.0)
+        tco_3yr = round(tco_mo * 36.0, 0)
+        hw_index_by_id[s.id] = c_idx
+        hw_tco3_by_id[s.id] = tco_3yr
+        hw_dicts.append(
+            {
+                **asdict(s),
+                "usable_vram_gb": usable_vram_gb(s),
+                "tco_monthly_usd": tco_mo,
+                "tco_3yr_usd": tco_3yr,
+                "gb_per_watt": round(hw_energy_raw[i], 2),
+                "compute_perf_index": c_idx,
+                "on_shell": s.id in shell_hw_ids,
+                "inside_shell": s.id not in shell_hw_ids,
+            }
+        )
+
+    surface = hw_envelope_aligned(hw_dicts) if hw_dicts else {"xs": [], "ys": [], "z": []}
+
+    # --- LLM 0-100 AI Performance Index ---
+    llm_metrics: list[dict[str, Any]] = []
+    if llm_points:
+        llm_intel_raw = [p.score for p in llm_points]
+        llm_kv_raw: list[float] = []
+        llm_act_raw: list[float] = []
+        llm_act_log: list[float] = []
+        for p in llm_points:
+            arch = infer_model_arch(p)
+            active_ratio = min(1.0, arch["active_params_b"] / max(arch["total_params_b"], 0.1))
+            active_weight_gb = max(0.5, p.storage_gb * active_ratio)
+            kv_eff = math.log2(max(ctx_k * 1024, 1024)) / max(arch["kv_gb_per_8k"], 0.1)
+            act_eff = p.score / active_weight_gb
+            llm_kv_raw.append(kv_eff)
+            llm_act_raw.append(act_eff)
+            llm_act_log.append(math.log10(max(act_eff, 0.01)))
+
+        llm_intel_n = _minmax_0_100(llm_intel_raw)
+        llm_kv_n = _minmax_0_100(llm_kv_raw)
+        llm_act_n = _minmax_0_100(llm_act_log)
+        for i, p in enumerate(llm_points):
+            ai_idx = round(0.60 * llm_intel_n[i] + 0.20 * llm_kv_n[i] + 0.20 * llm_act_n[i], 1)
+            llm_metrics.append(
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "required_vram_gb": required_vram_gb(p, context_k=ctx_k),
+                    "ai_perf_index": ai_idx,
+                    "intel_raw": llm_intel_raw[i],
+                    "intel_norm": llm_intel_n[i],
+                    "kv_eff_raw": llm_kv_raw[i],
+                    "kv_eff_norm": llm_kv_n[i],
+                    "active_eff_raw": llm_act_raw[i],
+                    "active_eff_norm": llm_act_n[i],
+                }
+            )
+
+    llm_metric_by_id = {m["id"]: m for m in llm_metrics}
+    llm_surface = (
+        llm_envelope_aligned(llm_metrics) if llm_metrics else {"xs": [], "ys": [], "z": []}
+    )
+
+    index_breakdown = {
+        "llm_formula": "AI Performance Index = 60% Intelligence + 20% Context/KV Efficiency + 20% Active-Param Efficiency (0–100)",
+        "hw_formula": "AI Compute Performance Index = 50% Decode BW (log10 GB/s) + 25% Prefill (log10 FP16 TFLOPS) + 25% Energy Eff (log10 GB/s/W) (0–100)",
+        "llm_strips": [
+            _strip(
+                "llm_intel",
+                "Intelligence (60%)",
+                "pts",
+                [(m["id"], m["name"], m["intel_raw"], m["intel_norm"]) for m in llm_metrics],
+            ),
+            _strip(
+                "llm_kv",
+                "Context/KV eff (20%)",
+                "log2/GB",
+                [(m["id"], m["name"], m["kv_eff_raw"], m["kv_eff_norm"]) for m in llm_metrics],
+            ),
+            _strip(
+                "llm_act",
+                "Active-param eff (20%)",
+                "pts/GB",
+                [
+                    (m["id"], m["name"], m["active_eff_raw"], m["active_eff_norm"])
+                    for m in llm_metrics
+                ],
+            ),
+            _strip(
+                "llm_idx",
+                "AI Performance Index",
+                "0–100",
+                [(m["id"], m["name"], m["ai_perf_index"], m["ai_perf_index"]) for m in llm_metrics],
+            ),
+        ],
+        "hw_strips": [
+            _strip(
+                "hw_bw",
+                "Decode BW (50%)",
+                "GB/s",
+                [
+                    (systems[i].id, systems[i].name, systems[i].mem_bw_gbs, hw_decode_n[i])
+                    for i in range(len(systems))
+                ],
+            ),
+            _strip(
+                "hw_fp16",
+                "Prefill (25%)",
+                "TFLOPS",
+                [
+                    (systems[i].id, systems[i].name, systems[i].fp16_tflops, hw_prefill_n[i])
+                    for i in range(len(systems))
+                ],
+            ),
+            _strip(
+                "hw_eff",
+                "Energy eff (25%)",
+                "GB/s/W",
+                [
+                    (systems[i].id, systems[i].name, hw_energy_raw[i], hw_energy_n[i])
+                    for i in range(len(systems))
+                ],
+            ),
+            _strip(
+                "hw_idx",
+                "AI Compute Index",
+                "0–100",
+                [
+                    (
+                        systems[i].id,
+                        systems[i].name,
+                        hw_index_by_id[systems[i].id],
+                        hw_index_by_id[systems[i].id],
+                    )
+                    for i in range(len(systems))
+                ],
+            ),
+        ],
+    }
 
     if not llm_points or not systems:
         return {
             "systems": hw_dicts,
             "surface": surface,
+            "llm_surface": llm_surface,
+            "llm_indices": llm_metric_by_id,
+            "index_breakdown": index_breakdown,
             "pairs": [],
             "near_tie_threshold": None,
             "context_k": ctx_k,
             "kwh_rate": rate,
         }
 
-    llm_x_range = _log_range([p.storage_gb for p in llm_points])
-    hw_x_range = _log_range([s.price_usd for s in systems])
-    shared_y_range = _log_range([p.vram_gb for p in llm_points] + [s.vram_gb for s in systems])
-
-    llm_scores = [p.score for p in llm_points]
-    llm_z_range = (max(0.0, min(llm_scores) - 3.0), max(llm_scores) + 3.0)
-
-    hw_toks = [s.tok_per_s_index for s in systems]
-    hw_z_range = (max(0.0, min(hw_toks) - 5.0), max(hw_toks) + 5.0)
+    # Aligned coordinates: X = log10(req_vram) vs log10(3-yr TCO), Y = shared log2(VRAM), Z = shared 0-100 upward
+    llm_x_range = _log_range([m["required_vram_gb"] for m in llm_metrics])
+    hw_x_range = _log_range([hw_tco3_by_id[s.id] for s in systems])
+    all_vrams = [m["required_vram_gb"] for m in llm_metrics] + [usable_vram_gb(s) for s in systems]
+    y_logs2 = [math.log2(max(v, 0.5)) for v in all_vrams]
+    y_lo, y_hi = min(y_logs2), max(y_logs2)
+    y_span = y_hi - y_lo
+    shared_y_range = (y_lo - y_span * 0.06 - 0.15, y_hi + y_span * 0.06 + 0.15)
 
     llm_shell_ids = {p.id for p in llm_points if p.archived}
     cand_llms = [p for p in llm_points if p.id in llm_shell_ids] or llm_points
     cand_hws = shell_hw or systems
 
-    # Representative prefill prompt length for TTFT at selected context
     prompt_tokens = {8: 2048, 32: 4096, 128: 8192}[ctx_k]
 
     raw_pairs: list[dict[str, Any]] = []
@@ -747,28 +976,28 @@ def compute_dual_shell(
         arch = infer_model_arch(llm)
         active_ratio = min(1.0, arch["active_params_b"] / max(arch["total_params_b"], 0.1))
         active_weight_gb = max(0.5, llm.storage_gb * active_ratio)
-        kv_read_gb = (ctx_k / 8.0) * arch["kv_gb_per_8k"] * 0.5  # average half-full context
+        kv_read_gb = (ctx_k / 8.0) * arch["kv_gb_per_8k"] * 0.5
         req_vram = required_vram_gb(llm, context_k=ctx_k)
+        ai_idx = llm_metric_by_id[llm.id]["ai_perf_index"]
 
-        lx = _norm(math.log10(max(llm.storage_gb, 0.1)), *llm_x_range)
-        ly = _norm(math.log10(max(llm.vram_gb, 0.1)), *shared_y_range)
-        lz = _norm(llm.score, *llm_z_range)
+        lx = _norm(math.log10(max(req_vram, 0.1)), *llm_x_range)
+        ly = _norm(math.log2(max(req_vram, 0.5)), *shared_y_range)
+        lz = _norm(ai_idx, 0.0, 100.0)
 
         for hw in cand_hws:
             avail_vram = usable_vram_gb(hw)
             if not fits_on_hardware(llm, hw, context_k=ctx_k):
                 continue  # strict monotonic fit at selected context length
-            hx = _norm(math.log10(max(hw.price_usd, 1.0)), *hw_x_range)
-            hy = _norm(math.log10(max(hw.vram_gb, 0.1)), *shared_y_range)
-            hz = -_norm(hw.tok_per_s_index, *hw_z_range)
+            c_idx = hw_index_by_id[hw.id]
+            tco_3yr = hw_tco3_by_id[hw.id]
+            hx = _norm(math.log10(max(tco_3yr, 1.0)), *hw_x_range)
+            hy = _norm(math.log2(max(avail_vram, 0.5)), *shared_y_range)
+            hz = _norm(c_idx, 0.0, 100.0)  # SAME upward direction (0-100)
             dist = math.sqrt((lx - hx) ** 2 + (ly - hy) ** 2 + (lz - hz) ** 2)
             headroom_gb = round(avail_vram - req_vram, 1)
 
-            # Decode tok/s divides by active parameter bytes + KV cache read per token
             eff_bw = hw.mem_bw_gbs * (0.72 if hw.unified_memory else 0.80)
             est_tok_s = round(eff_bw / max(active_weight_gb + kv_read_gb, 0.5), 1)
-
-            # Prefill TTFT (s) from FP16/BF16 TFLOPS (45% MFU)
             est_ttft_s = round(
                 (2.0 * arch["active_params_b"] * prompt_tokens)
                 / max(hw.fp16_tflops * 1000.0 * 0.45, 1.0),
@@ -776,15 +1005,14 @@ def compute_dual_shell(
             )
 
             tco = compute_tco_and_breakeven(hw, est_tok_s, kwh_rate=rate)
-            value_score = round(
-                (llm.score * math.sqrt(max(est_tok_s, 0.1))) / (hw.price_usd / 1000.0), 2
-            )
+            value_score = round((ai_idx + c_idx) / max(tco_3yr / 1000.0, 0.5), 2)
             raw_pairs.append(
                 {
                     "llm_id": llm.id,
                     "llm_name": llm.name,
                     "llm_source_url": urls.get(llm.id, ""),
                     "llm_score": llm.score,
+                    "llm_ai_perf_index": ai_idx,
                     "llm_vram_gb": round(llm.vram_gb, 1),
                     "llm_required_vram_gb": req_vram,
                     "llm_active_params_b": arch["active_params_b"],
@@ -794,10 +1022,12 @@ def compute_dual_shell(
                     "hw_vendor": hw.vendor,
                     "hw_source_url": hw.source_url,
                     "hw_price_usd": hw.price_usd,
+                    "hw_tco_3yr_usd": tco_3yr,
                     "hw_vram_gb": hw.vram_gb,
                     "hw_usable_vram_gb": avail_vram,
                     "hw_fp16_tflops": hw.fp16_tflops,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
+                    "hw_compute_perf_index": c_idx,
                     "est_tok_s": est_tok_s,
                     "est_ttft_s": est_ttft_s,
                     "vram_headroom_gb": headroom_gb,
@@ -815,6 +1045,9 @@ def compute_dual_shell(
         return {
             "systems": hw_dicts,
             "surface": surface,
+            "llm_surface": llm_surface,
+            "llm_indices": llm_metric_by_id,
+            "index_breakdown": index_breakdown,
             "pairs": [],
             "near_tie_threshold": None,
             "context_k": ctx_k,
@@ -831,13 +1064,17 @@ def compute_dual_shell(
     return {
         "systems": hw_dicts,
         "surface": surface,
+        "llm_surface": llm_surface,
+        "llm_indices": llm_metric_by_id,
+        "index_breakdown": index_breakdown,
         "pairs": top_pairs,
         "near_tie_threshold": threshold,
         "context_k": ctx_k,
         "kwh_rate": rate,
         "ranges": {
+            "llm_x": list(llm_x_range),
             "hw_x": list(hw_x_range),
-            "hw_z": list(hw_z_range),
+            "shared_y_log2": list(shared_y_range),
         },
     }
 

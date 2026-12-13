@@ -1,18 +1,17 @@
 "use strict";
 /*
- * 3D dual-shell frontier view:
- *   - LLM stepped shell (rising from floor): x = storage (log GB), y = VRAM (log GB), z = score (↑).
- *   - Compute Hardware stepped shell (descending from ceiling): x = price (log $), y = VRAM (log GB),
- *     z = tok/s index (↓, inverted so higher tok/s reaches closer to the rising LLM shell).
- *   - Closest pairs of points across the two shells represent the highest combined value.
- * Dependency-free canvas 2D with perspective projection; drag to orbit, wheel to zoom, arrows rotate.
+ * 3D aligned dual-shell frontier view (BOTH shells oriented upward):
+ *   - X (aligned cost/footprint): LLM log10(required VRAM GB) vs. Hardware log10(3-yr TCO $).
+ *   - Y (shared): log2(VRAM GB) — LLM required_vram_gb vs. Hardware usable_vram_gb.
+ *   - Z (shared 0-100 upward): LLM AI Performance Index vs. Hardware AI Compute Performance Index.
+ *   - Close valid pairs (usable_vram >= required_vram) directly represent most efficient spend.
  */
 window.Frontier3D = (() => {
   const VIEWS = { "3d": [-0.55, 0.32], storage: [0, 0], vram: [-Math.PI / 2, 0], top: [0, Math.PI / 2 - 0.0001] };
   const st = {
     data: null, yaw: VIEWS["3d"][0], pitch: VIEWS["3d"][1], zoom: 1, target: null,
     highlight: null, highlightPair: null, showHardware: true,
-    hover: null, drag: null, canvas: null, tip: null, onChange: null,
+    hover: null, drag: null, canvas: null, tip: null, onHover: null,
   };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const cssVar = (n) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
@@ -21,41 +20,45 @@ window.Frontier3D = (() => {
   const usd = (v) => "$" + Math.round(v).toLocaleString("en-US");
 
   function ranges(d) {
-    const pts = d.points;
     const hw = st.showHardware && d.hardware && d.hardware.systems ? d.hardware.systems : [];
-    const lx = pts.map((p) => Math.log10(Math.max(p.storage_gb, 0.1)));
-    const ly = pts.map((p) => Math.log10(Math.max(p.vram_gb, 0.1)))
-      .concat(hw.map((s) => Math.log10(Math.max(s.vram_gb, 0.1))));
-    const zz = pts.map((p) => p.score);
+    const idxMap = (d.hardware && d.hardware.llm_indices) || {};
+    const aligned = Boolean(hw.length && d.hardware && d.hardware.llm_surface);
     const pad = (a, b, f) => [a - (b - a) * f - 0.05, b + (b - a) * f + 0.05];
-    const out = {
+
+    if (aligned) {
+      const lx = d.points.map((p) => Math.log10(Math.max((idxMap[p.id] && idxMap[p.id].required_vram_gb) || p.vram_gb, 0.1)));
+      const ly = d.points.map((p) => Math.log2(Math.max((idxMap[p.id] && idxMap[p.id].required_vram_gb) || p.vram_gb, 0.5)))
+        .concat(hw.map((s) => Math.log2(Math.max(s.usable_vram_gb ?? s.vram_gb, 0.5))));
+      const hx = hw.map((s) => Math.log10(Math.max(s.tco_3yr_usd ?? s.price_usd, 1)));
+      return {
+        aligned: true,
+        x: pad(Math.min(...lx), Math.max(...lx), 0.06),
+        y: [Math.min(...ly) - (Math.max(...ly) - Math.min(...ly)) * 0.06 - 0.15, Math.max(...ly) + (Math.max(...ly) - Math.min(...ly)) * 0.06 + 0.15],
+        z: [0, 100],
+        hwX: pad(Math.min(...hx), Math.max(...hx), 0.06),
+      };
+    }
+    const lx = d.points.map((p) => Math.log10(Math.max(p.storage_gb, 0.1)));
+    const ly = d.points.map((p) => Math.log10(Math.max(p.vram_gb, 0.1)));
+    const zz = d.points.map((p) => p.score);
+    return {
+      aligned: false,
       x: pad(Math.min(...lx), Math.max(...lx), 0.06),
       y: pad(Math.min(...ly), Math.max(...ly), 0.06),
       z: [Math.max(0, Math.min(...zz) - 3), Math.max(...zz) + 3],
       hwX: null,
-      hwZ: null,
     };
-    if (hw.length) {
-      const hx = hw.map((s) => Math.log10(Math.max(s.price_usd, 1)));
-      const hz = hw.map((s) => s.tok_per_s_index);
-      out.hwX = pad(Math.min(...hx), Math.max(...hx), 0.06);
-      out.hwZ = [Math.max(0, Math.min(...hz) - 5), Math.max(...hz) + 5];
-    }
-    return out;
   }
-  // world (GB, GB, score) -> unit cube [-0.5, 0.5]^3
-  function unit(r, s, v, z) {
-    return [
-      (Math.log10(Math.max(s, 0.1)) - r.x[0]) / (r.x[1] - r.x[0]) - 0.5,
-      (Math.log10(Math.max(v, 0.1)) - r.y[0]) / (r.y[1] - r.y[0]) - 0.5,
-      (z - r.z[0]) / (r.z[1] - r.z[0]) - 0.5,
-    ];
+  function unitLlm(r, xVal, yVal, zVal) {
+    const ux = (Math.log10(Math.max(xVal, 0.1)) - r.x[0]) / (r.x[1] - r.x[0]) - 0.5;
+    const uy = ((r.aligned ? Math.log2(Math.max(yVal, 0.5)) : Math.log10(Math.max(yVal, 0.1))) - r.y[0]) / (r.y[1] - r.y[0]) - 0.5;
+    const uz = (zVal - r.z[0]) / (r.z[1] - r.z[0]) - 0.5;
+    return [ux, uy, uz];
   }
-  // hardware (price_usd, vram_gb, tok_per_s_index) -> unit cube [-0.5, 0.5]^3 (inverted Z)
-  function unitHw(r, price, vram, tok) {
-    const ux = (Math.log10(Math.max(price, 1)) - r.hwX[0]) / (r.hwX[1] - r.hwX[0]) - 0.5;
-    const uy = (Math.log10(Math.max(vram, 0.1)) - r.y[0]) / (r.y[1] - r.y[0]) - 0.5;
-    const uz = -((tok - r.hwZ[0]) / (r.hwZ[1] - r.hwZ[0]) - 0.5);
+  function unitHw(r, tco3yr, usableVram, cIdx) {
+    const ux = (Math.log10(Math.max(tco3yr, 1)) - r.hwX[0]) / (r.hwX[1] - r.hwX[0]) - 0.5;
+    const uy = (Math.log2(Math.max(usableVram, 0.5)) - r.y[0]) / (r.y[1] - r.y[0]) - 0.5;
+    const uz = (cIdx - 0) / 100 - 0.5; // SAME upward direction (0-100)
     return [ux, uy, uz];
   }
   function projector(W, H) {
@@ -82,37 +85,39 @@ window.Frontier3D = (() => {
       g.fillText("No scored models yet: scores arrive with the first scan.", W / 2, H / 2); return;
     }
     const r = ranges(d), P = projector(W, H);
-    const U = (s, v, z) => P(unit(r, s, v, z));
-    const UH = (price, vram, tok) => P(unitHw(r, price, vram, tok));
+    const U = (x, y, z) => P(unitLlm(r, x, y, z));
+    const UH = (tco, vram, idx) => P(unitHw(r, tco, vram, idx));
     const ink = cssVar("--text-secondary"), border = cssVar("--border");
-    const hasHw = Boolean(st.showHardware && d.hardware && d.hardware.systems && d.hardware.systems.length && r.hwX);
+    const hasHw = Boolean(r.aligned && st.showHardware && d.hardware && d.hardware.systems && d.hardware.systems.length);
+    const idxMap = (d.hardware && d.hardware.llm_indices) || {};
     g.font = "10.5px system-ui, sans-serif"; g.lineWidth = 1;
 
-    // Floor grid (log ticks) and score ticks on the back edge.
-    const ticks = [0.3, 1, 3, 10, 30, 100, 300, 1000, 3000];
-    const inX = ticks.filter((t) => Math.log10(t) > r.x[0] && Math.log10(t) < r.x[1]);
-    const inY = ticks.filter((t) => Math.log10(t) > r.y[0] && Math.log10(t) < r.y[1]);
+    // Floor grid & Z ticks.
+    const xTicks = [1, 3, 10, 30, 100, 300, 1000];
+    const yTicks = [4, 8, 16, 32, 64, 128, 256, 512];
+    const inX = xTicks.filter((t) => Math.log10(t) > r.x[0] && Math.log10(t) < r.x[1]);
+    const inY = yTicks.filter((t) => (r.aligned ? Math.log2(t) : Math.log10(t)) > r.y[0] && (r.aligned ? Math.log2(t) : Math.log10(t)) < r.y[1]);
     const sx = (u) => 10 ** (r.x[0] + (u + 0.5) * (r.x[1] - r.x[0]));
-    const sv = (u) => 10 ** (r.y[0] + (u + 0.5) * (r.y[1] - r.y[0]));
+    const sv = (u) => r.aligned ? 2 ** (r.y[0] + (u + 0.5) * (r.y[1] - r.y[0])) : 10 ** (r.y[0] + (u + 0.5) * (r.y[1] - r.y[0]));
     const z0 = r.z[0], z1 = r.z[1];
     const line = (a, b, col, dash) => { g.strokeStyle = col; g.setLineDash(dash || []); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]); };
     for (const t of inX) { line(U(t, sv(-0.5), z0), U(t, sv(0.5), z0), border); const q = U(t, sv(-0.5), z0); g.fillStyle = ink; g.textAlign = "center"; g.fillText(gb(t), q[0], q[1] + 13); }
     for (const t of inY) { line(U(sx(-0.5), t, z0), U(sx(0.5), t, z0), border); const q = U(sx(0.5), t, z0); g.fillStyle = ink; g.textAlign = "left"; g.fillText(gb(t), q[0] + 5, q[1] + 4); }
-    const step = z1 - z0 > 30 ? 10 : 5;
+    const step = r.aligned ? 20 : (z1 - z0 > 30 ? 10 : 5);
     for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) {
       line(U(sx(-0.5), sv(0.5), z), U(sx(0.5), sv(0.5), z), border, [2, 3]);
       const q = U(sx(-0.5), sv(0.5), z); g.fillStyle = ink; g.textAlign = "right"; g.fillText(String(z), q[0] - 5, q[1] + 3);
     }
     const lab = (p, text, align) => { g.fillStyle = ink; g.textAlign = align; g.fillText(text, p[0], p[1]); };
-    lab(U(sx(0), sv(-0.5), z0).map((v, i) => v + (i === 1 ? 34 : 0)), hasHw ? "Storage (GB) / Hardware Price ($)" : "Storage (GB, log)", "center");
-    lab(U(sx(0.5), sv(0), z0).map((v, i) => v + (i === 0 ? 30 : 18)), "VRAM / Unified Mem (GB, log)", "left");
-    lab(U(sx(-0.5), sv(0.5), z1).map((v, i) => v + (i === 1 ? -8 : 0)), hasHw ? `${d.metric_label || "Score"} ↑ · HW tok/s ↓` : (d.metric_label || "Score"), "center");
+    lab(U(sx(0), sv(-0.5), z0).map((v, i) => v + (i === 1 ? 34 : 0)), hasHw ? "Cost / Footprint: LLM req VRAM (GB) vs. HW 3-yr TCO ($)" : "Storage (GB, log)", "center");
+    lab(U(sx(0.5), sv(0), z0).map((v, i) => v + (i === 0 ? 30 : 18)), "VRAM (GB, log2)", "left");
+    lab(U(sx(-0.5), sv(0.5), z1).map((v, i) => v + (i === 1 ? -8 : 0)), hasHw ? "Performance Index (0–100 ↑)" : (d.metric_label || "Score"), "center");
 
-    // Collect polygons from both stepped shells (LLM rising + Hardware descending) for painter's sort.
+    // Collect polygons from both upward-oriented stepped shells.
     const polys = [];
     const fillLlm = cssVar("--series-1");
     const fillHw = cssVar("--good") || "#10b981";
-    const s = d.surface;
+    const s = hasHw ? d.hardware.llm_surface : d.surface;
     if (s && s.xs.length) {
       const X = [...s.xs, sx(0.5)], Y = [...s.ys, sv(0.5)];
       for (let i = 0; i < s.xs.length; i++) for (let j = 0; j < s.ys.length; j++) {
@@ -127,7 +132,7 @@ window.Frontier3D = (() => {
     if (hasHw && d.hardware.surface && d.hardware.surface.xs.length) {
       const hs = d.hardware.surface;
       const hxMax = 10 ** r.hwX[1];
-      const hyMin = 10 ** r.y[0];
+      const hyMin = 2 ** r.y[0];
       const HX = [...hs.xs, hxMax];
       const HY = [hyMin, ...hs.ys];
       for (let i = 0; i < hs.xs.length; i++) for (let j = 0; j < hs.ys.length; j++) {
@@ -144,24 +149,32 @@ window.Frontier3D = (() => {
     polys.sort((a, b) => b.pts.reduce((t, p) => t + p[2], 0) - a.pts.reduce((t, p) => t + p[2], 0));
     for (const { col, pts: poly } of polys) {
       g.beginPath(); g.moveTo(poly[0][0], poly[0][1]); for (const p of poly.slice(1)) g.lineTo(p[0], p[1]); g.closePath();
-      g.globalAlpha = st.highlight || st.highlightPair ? 0.10 : 0.19; g.fillStyle = col; g.fill();
-      g.globalAlpha = st.highlight || st.highlightPair ? 0.09 : 0.18; g.strokeStyle = col; g.stroke(); g.globalAlpha = 1;
+      g.globalAlpha = st.highlight || st.highlightPair ? 0.09 : 0.17; g.fillStyle = col; g.fill();
+      g.globalAlpha = st.highlight || st.highlightPair ? 0.08 : 0.16; g.strokeStyle = col; g.stroke(); g.globalAlpha = 1;
     }
 
-    // Build projected screen points for both LLMs and Hardware.
-    const llmPts = d.points.map((p) => ({ kind: "llm", p, s: U(p.storage_gb, p.vram_gb, p.score), f: U(p.storage_gb, p.vram_gb, z0) }));
+    // Project points (both drop downward to z = 0 floor).
+    const llmPts = d.points.map((p) => {
+      const m = idxMap[p.id];
+      const xv = hasHw ? ((m && m.required_vram_gb) || p.vram_gb) : p.storage_gb;
+      const yv = hasHw ? ((m && m.required_vram_gb) || p.vram_gb) : p.vram_gb;
+      const zv = hasHw ? ((m && m.ai_perf_index) ?? 50) : p.score;
+      return { kind: "llm", p: { ...p, ai_perf_index: m && m.ai_perf_index, required_vram_gb: m && m.required_vram_gb }, s: U(xv, yv, zv), f: U(xv, yv, z0) };
+    });
     const hwPts = hasHw
-      ? d.hardware.systems.map((h) => ({ kind: "hw", p: h, s: UH(h.price_usd, h.vram_gb, h.tok_per_s_index), f: UH(h.price_usd, h.vram_gb, r.hwZ[0]) }))
+      ? d.hardware.systems.map((h) => ({
+          kind: "hw", p: h,
+          s: UH(h.tco_3yr_usd ?? h.price_usd, h.usable_vram_gb ?? h.vram_gb, h.compute_perf_index ?? 50),
+          f: UH(h.tco_3yr_usd ?? h.price_usd, h.usable_vram_gb ?? h.vram_gb, 0),
+        }))
       : [];
     const llmById = new Map(llmPts.map((x) => [x.p.id, x]));
     const hwById = new Map(hwPts.map((x) => [x.p.id, x]));
 
-    // Draw closest value-pair connectors across the two shells (including near-ties).
+    // Closest strictly-fitting value-pair connectors.
     if (hasHw && d.hardware.pairs && d.hardware.pairs.length && !st.highlight) {
       const pairCol = cssVar("--series-2") || "#f59e0b";
-      const pairsToDraw = st.highlightPair
-        ? [st.highlightPair]
-        : d.hardware.pairs.filter((pr) => pr.near_tie || pr.rank === 1);
+      const pairsToDraw = st.highlightPair ? [st.highlightPair] : d.hardware.pairs.filter((pr) => pr.near_tie || pr.rank === 1);
       for (const pr of pairsToDraw) {
         if (pr.fits === false || (pr.hw_usable_vram_gb != null && pr.llm_required_vram_gb != null && pr.hw_usable_vram_gb < pr.llm_required_vram_gb)) continue;
         const a = llmById.get(pr.llm_id), b = hwById.get(pr.hw_id);
@@ -169,12 +182,10 @@ window.Frontier3D = (() => {
         g.lineWidth = st.highlightPair || pr.rank === 1 ? 2.4 : 1.6;
         g.globalAlpha = st.highlightPair || pr.rank === 1 ? 0.95 : 0.65;
         line(a.s, b.s, pairCol, pr.rank === 1 || st.highlightPair ? [] : [5, 4]);
-        g.globalAlpha = 1;
-        g.lineWidth = 1;
+        g.globalAlpha = 1; g.lineWidth = 1;
       }
     }
 
-    // Render all points back-to-front.
     const hl = st.highlight, ids = hl ? new Set([hl.remove.id, hl.keep.id]) : null;
     const hp = st.highlightPair;
     const allPts = [...llmPts, ...hwPts].sort((a, b) => b.s[2] - a.s[2]);
@@ -225,18 +236,18 @@ window.Frontier3D = (() => {
       const { kind, p } = st.hover;
       if (kind === "hw") {
         st.tip.innerHTML = `<b>${esc(p.name)}</b> (${esc(p.vendor)})<br>` +
-          `Price: ${usd(p.price_usd)} · Usable VRAM: ${gb(p.usable_vram_gb ?? p.vram_gb)} / ${gb(p.vram_gb)}${p.unified_memory ? " (unified)" : ""}<br>` +
-          `Mem BW: ${p.mem_bw_gbs} GB/s · FP16: ${p.fp16_tflops ?? "—"} TFLOPS · tok/s idx: ${p.tok_per_s_index}<br>` +
-          `TDP: ${p.tdp_w} W (idle ${p.idle_w ?? "—"} W) · 3yr TCO: ${p.tco_monthly_usd ? usd(p.tco_monthly_usd) + "/mo" : "—"}<br>` +
-          `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"} · ${esc(p.availability)}` +
-          (p.source_url ? `<br><span style="opacity:.8">${esc(p.source_url)}</span>` : "");
+          `AI Compute Index: <b>${p.compute_perf_index ?? "—"}</b> / 100 · 3-yr TCO: ${usd(p.tco_3yr_usd ?? p.price_usd)}<br>` +
+          `Price: ${usd(p.price_usd)} · Usable VRAM: ${gb(p.usable_vram_gb ?? p.vram_gb)} / ${gb(p.vram_gb)}${p.unified_memory ? " (U)" : ""}<br>` +
+          `Mem BW: ${p.mem_bw_gbs} GB/s · FP16: ${p.fp16_tflops ?? "—"} TF · ${p.gb_per_watt ?? "—"} GB/s/W<br>` +
+          `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"}`;
       } else {
-        st.tip.innerHTML = `<b>${esc(p.name)}</b><br>Score: ${p.score}<br>Storage: ${gb(p.storage_gb)}<br>VRAM (est.): ${gb(p.vram_gb)}<br>` +
-          (p.kind === "candidate" ? "Candidate (not archived)" : p.kind === "reference" ? "Reference only" : p.on_shell ? "On the frontier surface" : "Inside the shell") +
-          (p.source_url ? `<br><span style="opacity:.8">${esc(p.source_url)}</span>` : "");
+        st.tip.innerHTML = `<b>${esc(p.name)}</b><br>` +
+          `AI Perf Index: <b>${p.ai_perf_index ?? "—"}</b> / 100 · Score: ${p.score}<br>` +
+          `Req VRAM: ${gb(p.required_vram_gb ?? p.vram_gb)} · Storage: ${gb(p.storage_gb)}<br>` +
+          (p.kind === "candidate" ? "Candidate (not archived)" : p.kind === "reference" ? "Reference only" : p.on_shell ? "On the frontier surface" : "Inside the shell");
       }
       st.tip.style.display = "block";
-      st.tip.style.left = Math.min(st.hover.s[0] + 12, W - 240) + "px"; st.tip.style.top = Math.max(0, st.hover.s[1] - 10) + "px";
+      st.tip.style.left = Math.min(st.hover.s[0] + 12, W - 250) + "px"; st.tip.style.top = Math.max(0, st.hover.s[1] - 10) + "px";
     } else if (st.tip) st.tip.style.display = "none";
   }
 
@@ -250,8 +261,8 @@ window.Frontier3D = (() => {
   }
   function setView(name) { st.target = VIEWS[name] || VIEWS["3d"]; st.zoom = 1; animate(); }
 
-  function attach(canvas, tip) {
-    st.canvas = canvas; st.tip = tip;
+  function attach(canvas, tip, onHover) {
+    st.canvas = canvas; st.tip = tip; st.onHover = onHover || null;
     canvas.addEventListener("pointerdown", (e) => { st.drag = [e.clientX, e.clientY, st.yaw, st.pitch]; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener("pointermove", (e) => {
       if (st.drag) {
@@ -262,11 +273,15 @@ window.Frontier3D = (() => {
       const rect = canvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
       let best = null, bd = 14;
       for (const s of st.screen || []) { const dd = Math.hypot(s.s[0] - x, s.s[1] - y); if (dd < bd) { bd = dd; best = s; } }
-      if (best !== st.hover) { st.hover = best; draw(); }
+      if (best !== st.hover) {
+        st.hover = best;
+        if (st.onHover) st.onHover(best ? best.p.id : null);
+        draw();
+      }
     });
     const end = () => { st.drag = null; };
     canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
-    canvas.addEventListener("pointerleave", () => { if (st.hover) { st.hover = null; draw(); } });
+    canvas.addEventListener("pointerleave", () => { if (st.hover) { st.hover = null; if (st.onHover) st.onHover(null); draw(); } });
     canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.zoom = Math.max(0.5, Math.min(3, st.zoom * (e.deltaY < 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
     canvas.addEventListener("keydown", (e) => {
       const m = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.08], ArrowDown: [0, 0.08] }[e.key];
@@ -284,9 +299,6 @@ window.Frontier3D = (() => {
     st.highlight = p;
     if (p && !reduced.matches && st.pitch < 0.2) setView("3d"); else draw();
   }
-  function highlightPair(p) {
-    st.highlightPair = p;
-    draw();
-  }
+  function highlightPair(p) { st.highlightPair = p; draw(); }
   return { attach, setData, setView, setShowHardware, highlight, highlightPair, redraw: draw };
 })();

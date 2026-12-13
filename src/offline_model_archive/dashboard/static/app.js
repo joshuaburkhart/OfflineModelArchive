@@ -135,7 +135,7 @@ function renderFrontier(d) {
   const link = (name, url) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : esc(name);
   $("#ptable").innerHTML = `<tr><th>Model</th><th>Score</th><th>Storage</th><th>VRAM (est.)</th><th>Where</th></tr>` +
     [...d.points].sort((a, b) => b.score - a.score).map((p) =>
-      `<tr><td>${link(p.name, p.source_url)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
+      `<tr data-item-id="${esc(p.id)}"><td>${link(p.name, p.source_url)}</td><td>${p.score}</td><td>${gbText(p.storage_gb)}</td><td>${gbText(p.vram_gb)}</td><td>${status(p)}</td></tr>`).join("");
   renderHardware(d.hardware);
   renderReplacements(d);
 }
@@ -170,11 +170,43 @@ function renderHardware(hw) {
       `<td>${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"}</td>` +
       `<td>${p.usd_per_1m_tokens != null ? "$" + p.usd_per_1m_tokens.toFixed(2) : "—"}</td>` +
       `<td>${p.breakeven_months != null ? p.breakeven_months.toFixed(1) + " mo" : "—"}</td></tr>`).join("");
-  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Mem BW</th><th>FP16</th><th>TDP / Idle</th><th>3yr TCO</th><th>Frontier</th></tr>` +
+  hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Mem BW</th><th>FP16</th><th>TDP / Idle</th><th>3yr TCO</th><th>Compute Idx</th><th>Frontier</th></tr>` +
     [...hw.systems].sort((a, b) => a.price_usd - b.price_usd).map((s) =>
-      `<tr><td>${link(s.name, s.source_url || s.url)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
+      `<tr data-item-id="${esc(s.id)}"><td>${link(s.name, s.source_url || s.url)}</td><td>${esc(s.vendor)}</td><td>$${Math.round(s.price_usd).toLocaleString("en-US")}</td>` +
       `<td>${s.usable_vram_gb ?? s.vram_gb}/${s.vram_gb} GB${s.unified_memory ? " (U)" : ""}</td><td>${s.mem_bw_gbs} GB/s</td><td>${s.fp16_tflops ?? "—"} TF</td>` +
-      `<td>${s.tdp_w}/${s.idle_w ?? "—"} W</td><td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
+      `<td>${s.tdp_w}/${s.idle_w ?? "—"} W</td><td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td><td><b>${s.compute_perf_index ?? "—"}</b></td><td>${s.on_shell ? "on shell" : "inside"}</td></tr>`).join("");
+  renderIndicesCard(hw.index_breakdown);
+}
+
+function renderRugStrip(strip, color) {
+  const W = 220, H = 22;
+  const ticks = (strip.ticks || []).map((t) => {
+    const x = (6 + (t.norm / 100) * (W - 12)).toFixed(1);
+    return `<line class="rug-tick" data-item-id="${esc(t.id)}" x1="${x}" y1="3" x2="${x}" y2="${H - 3}" stroke="${color}" stroke-width="1.5" opacity="0.55"><title>${esc(t.name)}: ${t.raw} ${esc(strip.unit)} (${t.norm}/100)</title></line>`;
+  }).join("");
+  return `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;font-size:12px">` +
+    `<span style="min-width:150px">${esc(strip.label)}</span>` +
+    `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="overflow:visible;flex-shrink:0">` +
+    `<line x1="6" y1="${H / 2}" x2="${W - 6}" y2="${H / 2}" stroke="var(--border)" stroke-width="1.5"/>${ticks}</svg>` +
+    `<span class="sub" style="font-size:11px">min ${strip.min} · med ${strip.median} · max ${strip.max} ${esc(strip.unit)}</span></div>`;
+}
+
+function renderIndicesCard(bd) {
+  const el = $("#indices-body");
+  if (!el || !bd) return;
+  el.innerHTML =
+    `<div style="margin-bottom:10px"><div class="sub" style="margin-bottom:4px"><b>${esc(bd.llm_formula)}</b></div>` +
+    (bd.llm_strips || []).map((s) => renderRugStrip(s, "var(--series-1)")).join("") + `</div>` +
+    `<div><div class="sub" style="margin-bottom:4px"><b>${esc(bd.hw_formula)}</b></div>` +
+    (bd.hw_strips || []).map((s) => renderRugStrip(s, "var(--good)")).join("") + `</div>`;
+}
+
+function highlightRugTicks(itemId) {
+  for (const el of document.querySelectorAll(".rug-tick")) {
+    const match = itemId && el.dataset.itemId === itemId;
+    el.setAttribute("stroke-width", match ? "3.5" : "1.5");
+    el.setAttribute("opacity", itemId ? (match ? "1" : "0.22") : "0.55");
+  }
 }
 
 function renderReplacements(d) {
@@ -549,8 +581,15 @@ bindControls();
 buildLegend();
 const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent || "{}");
 renderState(initial.state);
-Frontier3D.attach($("#f3d"), $("#f3tip"));
+Frontier3D.attach($("#f3d"), $("#f3tip"), (id) => highlightRugTicks(id));
 Frontier3D.setView(prefs.view3d);
+for (const tblId of ["#ptable", "#hwtable"]) {
+  const t = $(tblId);
+  if (t) {
+    t.addEventListener("mouseover", (e) => { const r = e.target.closest("tr[data-item-id]"); if (r) highlightRugTicks(r.dataset.itemId); });
+    t.addEventListener("mouseleave", () => highlightRugTicks(null));
+  }
+}
 const showHwEl = $("#show-hw");
 if (showHwEl) showHwEl.addEventListener("change", () => Frontier3D.setShowHardware(showHwEl.checked));
 const ctxEl = $("#ctx-len");
