@@ -135,11 +135,12 @@
     <section class="card" id="pca-card" aria-label="PCA Projection">
       <div class="card-head">
         <div>
-          <h2 class="title">PCA Projection (PC1 vs PC2)</h2>
-          <div class="sub">2D principal components of standardized LLM and Compute Hardware feature matrices · hover points for details</div>
+          <h2 class="title">PCA Biplots (PC1 vs PC2)</h2>
+          <div class="sub">2D principal components of standardized LLM and Compute Hardware feature matrices · arrows show feature loadings · hover dots for full specs</div>
         </div>
       </div>
-      <div id="pca-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px"></div>
+      <div id="pca-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:20px;position:relative"></div>
+      <div class="tip" id="pcatip"></div>
     </section>
 
   <section class="card" id="repl-card" aria-label="Replacements">

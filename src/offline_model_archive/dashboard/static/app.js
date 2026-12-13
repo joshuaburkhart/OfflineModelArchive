@@ -196,45 +196,108 @@ function valColor(t) {
   return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
 }
 
-function renderPcaPlot(title, pca, gradId) {
+let lastPcaMap = new Map();
+function renderPcaPlot(title, pca, gradId, kind) {
   if (!pca || !pca.points || !pca.points.length) return "";
-  const W = 380, H = 220, pad = 28;
+  const W = 560, H = 400, pad = 48;
   const xs = pca.points.map((p) => p.pc1), ys = pca.points.map((p) => p.pc2);
-  const x0 = Math.min(...xs) - 0.3, x1 = Math.max(...xs) + 0.3;
-  const y0 = Math.min(...ys) - 0.3, y1 = Math.max(...ys) + 0.3;
-  const sx = (v) => pad + ((v - x0) / Math.max(x1 - x0, 0.01)) * (W - 2 * pad);
-  const sy = (v) => H - pad - ((v - y0) / Math.max(y1 - y0, 0.01)) * (H - 2 * pad);
+  const maxR = Math.max(1.2, ...xs.map(Math.abs), ...ys.map(Math.abs)) * 1.18;
+  const x0 = -maxR, x1 = maxR, y0 = -maxR, y1 = maxR;
+  const sx = (v) => pad + ((v - x0) / (x1 - x0)) * (W - 2 * pad);
+  const sy = (v) => H - pad - ((v - y0) / (y1 - y0)) * (H - 2 * pad);
   const vr = pca.value_range || [0, 100];
   const span = Math.max(vr[1] - vr[0], 0.01);
+
+  // Biplot feature-loading arrows scaled to ~72% of plot radius
+  const arrowScale = maxR * 0.72;
+  const ox = sx(0), oy = sy(0);
+  const arrows = (pca.loadings || []).map((l) => {
+    const ax = sx(l.pc1 * arrowScale), ay = sy(l.pc2 * arrowScale);
+    const lx = sx(l.pc1 * arrowScale * 1.14), ly = sy(l.pc2 * arrowScale * 1.14);
+    const anchor = l.pc1 > 0.15 ? "start" : l.pc1 < -0.15 ? "end" : "middle";
+    return `<line x1="${ox.toFixed(1)}" y1="${oy.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke="var(--text-secondary)" stroke-width="1.3" opacity="0.5" marker-end="url(#${gradId}-arr)"/>` +
+      `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10.5" font-weight="500" opacity="0.85">${esc(l.feature)}</text>`;
+  }).join("");
+
   const dots = pca.points.map((p) => {
     const col = valColor(((p.value ?? 50) - vr[0]) / span);
-    return `<circle cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${p.on_shell ? 5.5 : 4}" ` +
-      `fill="${col}" stroke="var(--surface-1)" stroke-width="1.3" style="cursor:pointer">` +
-      `<title>${esc(p.name)} · ${esc(pca.value_label || "Value")}: ${p.value ?? "—"} (PC1=${p.pc1}, PC2=${p.pc2}${p.on_shell ? ", frontier" : ""})</title></circle>`;
+    const key = `${kind}:${p.id}`;
+    lastPcaMap.set(key, { kind, p, label: pca.value_label || "Value" });
+    const r = p.on_shell ? 7 : 5;
+    const sw = p.on_shell ? 2.2 : 1.2;
+    const stroke = p.on_shell ? "var(--text-primary)" : "var(--surface-1)";
+    return `<circle class="pca-dot" data-pca-key="${esc(key)}" data-item-id="${esc(p.id)}" cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${r}" ` +
+      `fill="${col}" fill-opacity="${p.on_shell ? 0.95 : 0.7}" stroke="${stroke}" stroke-width="${sw}"/>`;
   }).join("");
-  const top1 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc1) - Math.abs(a.pc1)).slice(0, 2).map((l) => `${l.feature} (${l.pc1 > 0 ? "+" : ""}${l.pc1})`).join(", ");
-  const top2 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc2) - Math.abs(a.pc2)).slice(0, 2).map((l) => `${l.feature} (${l.pc2 > 0 ? "+" : ""}${l.pc2})`).join(", ");
+
   const ve = pca.var_explained || [0, 0];
-  return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;max-width:${W}px">` +
-    `<span style="font-weight:600">${esc(title)}</span>` +
-    `<span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-secondary)">` +
+  return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">` +
+    `<span style="font-weight:600;font-size:13.5px">${esc(title)}</span>` +
+    `<span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">` +
     `${esc(pca.value_label || "Value")}: ${vr[0]}` +
-    `<svg width="64" height="10" viewBox="0 0 64 10"><defs><linearGradient id="${gradId}" x1="0" x2="1"><stop offset="0%" stop-color="#3b4cc0"/><stop offset="50%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs><rect width="64" height="10" rx="3" fill="url(#${gradId})"/></svg>` +
+    `<svg width="78" height="10" viewBox="0 0 78 10"><defs><linearGradient id="${gradId}" x1="0" x2="1"><stop offset="0%" stop-color="#3b4cc0"/><stop offset="50%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs><rect width="78" height="10" rx="3" fill="url(#${gradId})"/></svg>` +
     `${vr[1]}</span></div>` +
-    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)">` +
-    `<line x1="${pad}" y1="${sy(0).toFixed(1)}" x2="${W - pad}" y2="${sy(0).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
-    `<line x1="${sx(0).toFixed(1)}" y1="${pad}" x2="${sx(0).toFixed(1)}" y2="${H - pad}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
-    `${dots}` +
-    `<text x="${W / 2}" y="${H - 6}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">PC1 (${ve[0]}% var)</text>` +
-    `<text x="11" y="${H / 2}" text-anchor="middle" fill="var(--text-secondary)" font-size="10" transform="rotate(-90 11 ${H / 2})">PC2 (${ve[1]}% var)</text></svg>` +
-    `<div class="sub" style="font-size:11px;margin-top:4px">PC1 top: ${esc(top1)}<br>PC2 top: ${esc(top2)}</div></div>`;
+    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:400px;display:block;border:1px solid var(--border);border-radius:10px;background:var(--surface-1)">` +
+    `<defs><marker id="${gradId}-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--text-secondary)" opacity="0.6"/></marker></defs>` +
+    `<line x1="${pad}" y1="${oy.toFixed(1)}" x2="${W - pad}" y2="${oy.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
+    `<line x1="${ox.toFixed(1)}" y1="${pad}" x2="${ox.toFixed(1)}" y2="${H - pad}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
+    `${arrows}${dots}` +
+    `<text x="${W / 2}" y="${H - 12}" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5" font-weight="500">PC1 (${ve[0]}% variance explained)</text>` +
+    `<text x="15" y="${H / 2}" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5" font-weight="500" transform="rotate(-90 15 ${H / 2})">PC2 (${ve[1]}% variance explained)</text></svg></div>`;
 }
 
 function renderPca(pca) {
   const el = $("#pca-grid");
   if (!el || !pca) return;
-  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "pca-grad-llm") +
-    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "pca-grad-hw");
+  lastPcaMap = new Map();
+  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "pca-grad-llm", "llm") +
+    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "pca-grad-hw", "hw");
+}
+
+function bindPcaTooltips() {
+  const grid = $("#pca-grid"), tip = $("#pcatip");
+  if (!grid || !tip) return;
+  let activeDot = null;
+  grid.addEventListener("mouseover", (e) => {
+    const dot = e.target.closest(".pca-dot");
+    if (!dot) return;
+    const rec = lastPcaMap.get(dot.dataset.pcaKey);
+    if (!rec) return;
+    if (activeDot && activeDot !== dot) activeDot.classList.remove("active");
+    activeDot = dot;
+    dot.classList.add("active");
+    highlightRugTicks(dot.dataset.itemId);
+    const { kind, p, label } = rec;
+    if (kind === "hw") {
+      tip.innerHTML = `<b>${esc(p.name)}</b>${p.vendor ? ` (${esc(p.vendor)})` : ""}<br>` +
+        `${esc(label)}: <b>${p.value}</b> · Usable VRAM: ${p.vram_gb ?? "—"} GB<br>` +
+        (p.best_model_name ? `Best-fit: ${esc(p.best_model_name)} (~${p.tok_s ?? "—"} tok/s)<br>` : "") +
+        `3-yr TCO: ${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"} · PC1=${p.pc1}, PC2=${p.pc2}<br>` +
+        `${p.on_shell ? "On hardware efficiency frontier" : "Inside hardware shell"}`;
+    } else {
+      tip.innerHTML = `<b>${esc(p.name)}</b><br>` +
+        `${esc(label)}: <b>${p.value}</b> · Score: ${p.score ?? "—"}<br>` +
+        `Req VRAM: ${p.vram_gb ?? "—"} GB · PC1=${p.pc1}, PC2=${p.pc2}<br>` +
+        `${p.on_shell ? "On LLM frontier" : "Inside shell"}`;
+    }
+    tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 280) + "px";
+    tip.style.top = Math.max(8, e.clientY - 12) + "px";
+  });
+  grid.addEventListener("mousemove", (e) => {
+    if (tip.style.display === "block") {
+      tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 280) + "px";
+      tip.style.top = Math.max(8, e.clientY - 12) + "px";
+    }
+  });
+  grid.addEventListener("mouseout", (e) => {
+    const dot = e.target.closest(".pca-dot");
+    if (!dot) return;
+    dot.classList.remove("active");
+    activeDot = null;
+    tip.style.display = "none";
+    highlightRugTicks(null);
+  });
 }
 
 function renderRugStrip(strip, color) {
@@ -696,6 +759,7 @@ if (hwPairsTbl) {
   });
 }
 bindReplacements();
+bindPcaTooltips();
 renderFrontier(initial.frontier);
 renderScan(initial.scan);
 mergeTelemetry(initial.telemetry);

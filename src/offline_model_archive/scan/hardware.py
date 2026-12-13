@@ -1401,6 +1401,19 @@ def compute_dual_shell(
             "Hosted Performance Index",
         ),
     }
+    # Enrich PCA points with rich metadata for interactive tooltips
+    hw_by_id = {d["id"]: d for d in hw_dicts}
+    for pt in pca["llm"]["points"]:
+        m = llm_metric_by_id.get(pt["id"], {})
+        pt["vram_gb"] = m.get("required_vram_gb")
+        pt["score"] = m.get("intel_raw")
+    for pt in pca["hw"]["points"]:
+        h = hw_by_id.get(pt["id"], {})
+        pt["vendor"] = h.get("vendor")
+        pt["vram_gb"] = h.get("usable_vram_gb")
+        pt["tok_s"] = h.get("hosted_tok_s")
+        pt["tco_monthly_usd"] = h.get("tco_monthly_usd")
+        pt["best_model_name"] = h.get("best_model_name")
 
     return {
         "systems": hw_dicts,

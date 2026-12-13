@@ -30,11 +30,15 @@ window.Frontier3D = (() => {
       const ly = d.points.map((p) => Math.log2(Math.max((idxMap[p.id] && idxMap[p.id].required_vram_gb) || p.vram_gb, 0.5)))
         .concat(hw.map((s) => Math.log2(Math.max(s.usable_vram_gb ?? s.vram_gb, 0.5))));
       const hx = hw.map((s) => Math.log10(Math.max(s.tco_3yr_usd ?? s.price_usd, 1)));
+      const allZ = d.points.map((p) => (idxMap[p.id] && idxMap[p.id].ai_perf_index) ?? 50)
+        .concat(hw.map((s) => s.compute_perf_index ?? 50));
+      const zMin = Math.max(0, Math.floor((Math.min(...allZ) - 5) / 5) * 5);
+      const zMax = Math.min(100, Math.ceil((Math.max(...allZ) + 5) / 5) * 5);
       return {
         aligned: true,
         x: pad(Math.min(...lx), Math.max(...lx), 0.06),
         y: [Math.min(...ly) - (Math.max(...ly) - Math.min(...ly)) * 0.06 - 0.15, Math.max(...ly) + (Math.max(...ly) - Math.min(...ly)) * 0.06 + 0.15],
-        z: [0, 100],
+        z: [zMin, Math.max(zMin + 10, zMax)],
         hwX: pad(Math.min(...hx), Math.max(...hx), 0.06),
       };
     }
@@ -58,17 +62,18 @@ window.Frontier3D = (() => {
   function unitHw(r, tco3yr, usableVram, cIdx) {
     const ux = (Math.log10(Math.max(tco3yr, 1)) - r.hwX[0]) / (r.hwX[1] - r.hwX[0]) - 0.5;
     const uy = (Math.log2(Math.max(usableVram, 0.5)) - r.y[0]) / (r.y[1] - r.y[0]) - 0.5;
-    const uz = (cIdx - 0) / 100 - 0.5; // SAME upward direction (0-100)
+    const uz = (cIdx - r.z[0]) / (r.z[1] - r.z[0]) - 0.5; // SAME upward direction on tight Z range
     return [ux, uy, uz];
   }
   function projector(W, H) {
     const cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
-    const scale = Math.min(W * 0.58, H * 0.92) * st.zoom, D = 3.2;
+    const scale = Math.min(W * 0.64, H * 0.88) * st.zoom, D = 3.2;
     return ([x, y, z]) => {
+      const zs = z * 1.12; // crisp vertical relief so stepped shells are never squashed
       const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
-      const up = z * cp - y1 * sp, depth = z * sp + y1 * cp;
+      const up = zs * cp - y1 * sp, depth = zs * sp + y1 * cp;
       const f = D / (D + depth);
-      return [W / 2 + x1 * f * scale, H * 0.44 - up * f * scale, depth];
+      return [W / 2 + x1 * f * scale, H * 0.48 - up * f * scale, depth];
     };
   }
 
@@ -103,15 +108,15 @@ window.Frontier3D = (() => {
     const line = (a, b, col, dash) => { g.strokeStyle = col; g.setLineDash(dash || []); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]); };
     for (const t of inX) { line(U(t, sv(-0.5), z0), U(t, sv(0.5), z0), border); const q = U(t, sv(-0.5), z0); g.fillStyle = ink; g.textAlign = "center"; g.fillText(gb(t), q[0], q[1] + 13); }
     for (const t of inY) { line(U(sx(-0.5), t, z0), U(sx(0.5), t, z0), border); const q = U(sx(0.5), t, z0); g.fillStyle = ink; g.textAlign = "left"; g.fillText(gb(t), q[0] + 5, q[1] + 4); }
-    const step = r.aligned ? 20 : (z1 - z0 > 30 ? 10 : 5);
+    const step = z1 - z0 > 40 ? 10 : 5;
     for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) {
       line(U(sx(-0.5), sv(0.5), z), U(sx(0.5), sv(0.5), z), border, [2, 3]);
       const q = U(sx(-0.5), sv(0.5), z); g.fillStyle = ink; g.textAlign = "right"; g.fillText(String(z), q[0] - 5, q[1] + 3);
     }
     const lab = (p, text, align) => { g.fillStyle = ink; g.textAlign = align; g.fillText(text, p[0], p[1]); };
-    lab(U(sx(0), sv(-0.5), z0).map((v, i) => v + (i === 1 ? 34 : 0)), hasHw ? "Cost / Footprint: LLM req VRAM (GB) vs. HW 3-yr TCO ($)" : "Storage (GB, log)", "center");
-    lab(U(sx(0.5), sv(0), z0).map((v, i) => v + (i === 0 ? 30 : 18)), "VRAM (GB, log2)", "left");
-    lab(U(sx(-0.5), sv(0.5), z1).map((v, i) => v + (i === 1 ? -8 : 0)), hasHw ? "Performance Index (0–100 ↑)" : (d.metric_label || "Score"), "center");
+    lab(U(sx(0), sv(-0.5), z0).map((v, i) => v + (i === 1 ? 42 : 0)), hasHw ? "Cost / Footprint: LLM req VRAM (GB) vs. HW 3-yr TCO ($)" : "Storage (GB, log)", "center");
+    lab(U(sx(0.5), sv(0), z0).map((v, i) => v + (i === 0 ? 36 : 22)), "VRAM (GB, log2)", "left");
+    lab(U(sx(-0.5), sv(0.5), z1).map((v, i) => v + (i === 1 ? -12 : 0)), hasHw ? "Performance Index (50+15z ↑)" : (d.metric_label || "Score"), "center");
 
     // Collect polygons from both upward-oriented stepped shells.
     const polys = [];
@@ -165,7 +170,7 @@ window.Frontier3D = (() => {
       ? d.hardware.systems.map((h) => ({
           kind: "hw", p: h,
           s: UH(h.tco_3yr_usd ?? h.price_usd, h.usable_vram_gb ?? h.vram_gb, h.compute_perf_index ?? 50),
-          f: UH(h.tco_3yr_usd ?? h.price_usd, h.usable_vram_gb ?? h.vram_gb, 0),
+          f: UH(h.tco_3yr_usd ?? h.price_usd, h.usable_vram_gb ?? h.vram_gb, z0),
         }))
       : [];
     const llmById = new Map(llmPts.map((x) => [x.p.id, x]));
