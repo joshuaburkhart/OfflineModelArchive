@@ -106,9 +106,18 @@
           </fieldset>
         </div>
       </div>
-      <div class="legend"><span style="--c:var(--series-1)">LLM frontier</span><span class="hollow">Inside shell</span><span class="diamond" style="--c:var(--series-2)">Candidate / Best pair</span><span style="--c:var(--good)">Hardware frontier</span><span style="--c:var(--muted)">Reference</span></div>
-      <div class="chartbox tall"><canvas id="f3d" tabindex="0" role="img" aria-label="3D dual-shell chart of LLM score and Compute Hardware efficiency against storage/price and VRAM"></canvas><div class="tip" id="f3tip"></div></div>
-      <div class="sub hint">Drag to rotate · scroll to zoom · arrow keys rotate · <span id="f-unscored"></span></div>
+      <div style="display:flex;gap:16px;align-items:stretch;flex-wrap:wrap">
+        <div style="flex:0 0 240px;display:flex;flex-direction:column;gap:10px;padding-top:6px">
+          <div class="legend" style="flex-direction:column;align-items:flex-start;gap:6px"><span style="--c:var(--series-1)">LLM frontier (0–100 ↑)</span><span class="hollow">Inside shell</span><span class="diamond" style="--c:var(--series-2)">Candidate / Best pair</span><span style="--c:var(--good)">Hardware frontier (0–100 ↑)</span><span style="--c:var(--muted)">Reference</span></div>
+          <label class="switch" title="Allow mouse wheel to zoom 3D view without holding Ctrl">
+            <input type="checkbox" role="switch" id="wheel-zoom">
+            <span class="track" aria-hidden="true"></span>
+            <span>Wheel zoom (else Ctrl+scroll)</span>
+          </label>
+          <div class="sub hint" style="line-height:1.45">Drag to orbit · Ctrl+scroll or +/− to zoom · arrow keys rotate · scroll normally anywhere to scroll page.<br><span id="f-unscored"></span></div>
+        </div>
+        <div class="chartbox tall" style="flex:1 1 540px;min-width:300px"><canvas id="f3d" tabindex="0" role="img" aria-label="3D dual-shell chart of LLM score and Compute Hardware efficiency against storage/price and VRAM"></canvas><div class="tip" id="f3tip"></div></div>
+      </div>
       <div id="hw-pairs-wrap" style="margin-top:12px">
         <div class="sub" id="hw-pairs-sub" style="margin-bottom:6px"></div>
         <table class="t" id="hw-pairs-table"></table>
@@ -116,6 +125,16 @@
       <details id="indices-card" style="margin-top:10px"><summary>How the Indices Are Built</summary><div id="indices-body" style="padding:8px 0"></div></details>
       <details><summary>LLM table view</summary><table class="t" id="ptable"></table></details>
       <details><summary>Compute hardware catalog</summary><table class="t" id="hwtable"></table></details>
+    </section>
+
+    <section class="card" id="pca-card" aria-label="PCA Projection">
+      <div class="card-head">
+        <div>
+          <h2 class="title">PCA Projection (PC1 vs PC2)</h2>
+          <div class="sub">2D principal components of standardized LLM and Compute Hardware feature matrices · hover points for details</div>
+        </div>
+      </div>
+      <div id="pca-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px"></div>
     </section>
 
   <section class="card" id="repl-card" aria-label="Replacements">

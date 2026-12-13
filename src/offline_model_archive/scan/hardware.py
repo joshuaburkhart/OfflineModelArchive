@@ -712,6 +712,64 @@ def _median(vals: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
 
 
+def _pca_2d(
+    rows: list[tuple[str, str, bool, str, list[float]]],
+    feature_names: list[str],
+) -> dict[str, Any]:
+    """Lightweight stdlib 2D PCA via power iteration on the standardized covariance matrix."""
+    n = len(rows)
+    d = len(feature_names)
+    if n < 2 or d < 2:
+        return {"points": [], "var_explained": [0.0, 0.0], "loadings": []}
+
+    # Standardize columns (mean 0, std 1)
+    means = [sum(r[4][j] for r in rows) / n for j in range(d)]
+    stds = [math.sqrt(sum((r[4][j] - means[j]) ** 2 for r in rows) / n) or 1.0 for j in range(d)]
+    X = [[(r[4][j] - means[j]) / stds[j] for j in range(d)] for r in rows]
+
+    # Covariance matrix C (d x d)
+    C = [[sum(X[i][a] * X[i][b] for i in range(n)) / n for b in range(d)] for a in range(d)]
+    total_var = sum(C[j][j] for j in range(d)) or 1.0
+
+    def _power_iter(mat: list[list[float]]) -> tuple[float, list[float]]:
+        v = [1.0 / math.sqrt(d)] * d
+        for _ in range(60):
+            w = [sum(mat[i][j] * v[j] for j in range(d)) for i in range(d)]
+            norm = math.sqrt(sum(x * x for x in w)) or 1.0
+            v = [x / norm for x in w]
+        lam = sum(v[i] * sum(mat[i][j] * v[j] for j in range(d)) for i in range(d))
+        return max(0.0, lam), v
+
+    lam1, v1 = _power_iter(C)
+    # Deflate C for PC2
+    C2 = [[C[i][j] - lam1 * v1[i] * v1[j] for j in range(d)] for i in range(d)]
+    lam2, v2 = _power_iter(C2)
+
+    pts = []
+    for i, (iid, name, on_shell, url, _) in enumerate(rows):
+        pc1 = sum(X[i][j] * v1[j] for j in range(d))
+        pc2 = sum(X[i][j] * v2[j] for j in range(d))
+        pts.append(
+            {
+                "id": iid,
+                "name": name,
+                "on_shell": on_shell,
+                "source_url": url,
+                "pc1": round(pc1, 3),
+                "pc2": round(pc2, 3),
+            }
+        )
+    loadings = [
+        {"feature": feature_names[j], "pc1": round(v1[j], 2), "pc2": round(v2[j], 2)}
+        for j in range(d)
+    ]
+    return {
+        "points": pts,
+        "var_explained": [round(100.0 * lam1 / total_var, 1), round(100.0 * lam2 / total_var, 1)],
+        "loadings": loadings,
+    }
+
+
 def _strip(
     key: str,
     label: str,
@@ -1110,6 +1168,9 @@ def compute_dual_shell(
                     "hw_fp16_tflops": hw.fp16_tflops,
                     "hw_tok_per_s_index": hw.tok_per_s_index,
                     "hw_compute_perf_index": c_idx,
+                    "hw_hosted_perf_index": next(
+                        (d["hosted_perf_index"] for d in hw_dicts if d["id"] == hw.id), None
+                    ),
                     "est_tok_s": est_tok_s,
                     "est_ttft_s": est_ttft_s,
                     "vram_headroom_gb": headroom_gb,
@@ -1143,12 +1204,53 @@ def compute_dual_shell(
         pair["rank"] = rank
         pair["near_tie"] = pair["distance"] <= threshold
 
+    pca = {
+        "llm": _pca_2d(
+            [
+                (
+                    m["id"],
+                    m["name"],
+                    m["id"] in llm_shell_ids,
+                    urls.get(m["id"], ""),
+                    [
+                        float(m["intel_norm"]),
+                        float(m["kv_eff_norm"]),
+                        float(m["active_eff_norm"]),
+                        math.log10(max(float(m["required_vram_gb"]), 0.1)),
+                    ],
+                )
+                for m in llm_metrics
+            ],
+            ["Intelligence", "KV eff", "Active-param eff", "log VRAM"],
+        ),
+        "hw": _pca_2d(
+            [
+                (
+                    d["id"],
+                    d["name"],
+                    bool(d["on_shell"]),
+                    str(d.get("source_url") or ""),
+                    [
+                        math.log10(max(float(d["mem_bw_gbs"]), 1.0)),
+                        math.log10(max(float(d["fp16_tflops"]), 0.1)),
+                        math.log10(max(float(d["gb_per_watt"]), 0.01)),
+                        math.log10(max(float(d["usable_vram_gb"]), 0.5)),
+                        math.log10(max(float(d["tco_3yr_usd"]), 1.0)),
+                    ],
+                )
+                for d in hw_dicts
+            ],
+            ["Decode BW", "FP16 TFLOPS", "GB/s/W", "Usable VRAM", "3-yr TCO"],
+        ),
+    }
+
     return {
         "systems": hw_dicts,
         "surface": surface,
         "llm_surface": llm_surface,
         "llm_indices": llm_metric_by_id,
         "index_breakdown": index_breakdown,
+        "pca": pca,
         "pairs": top_pairs,
         "near_tie_threshold": threshold,
         "context_k": ctx_k,

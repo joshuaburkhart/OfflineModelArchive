@@ -10,7 +10,7 @@ window.Frontier3D = (() => {
   const VIEWS = { "3d": [-0.55, 0.32], storage: [0, 0], vram: [-Math.PI / 2, 0], top: [0, Math.PI / 2 - 0.0001] };
   const st = {
     data: null, yaw: VIEWS["3d"][0], pitch: VIEWS["3d"][1], zoom: 1, target: null,
-    highlight: null, highlightPair: null, showHardware: true,
+    highlight: null, highlightPair: null, showHardware: true, wheelZoom: false,
     hover: null, drag: null, canvas: null, tip: null, onHover: null,
   };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -283,7 +283,12 @@ window.Frontier3D = (() => {
     const end = () => { st.drag = null; };
     canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
     canvas.addEventListener("pointerleave", () => { if (st.hover) { st.hover = null; if (st.onHover) st.onHover(null); draw(); } });
-    canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.zoom = Math.max(0.5, Math.min(3, st.zoom * (e.deltaY < 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
+    canvas.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !st.wheelZoom) return; // pass normal wheel events through to page scroll
+      e.preventDefault();
+      st.zoom = Math.max(0.5, Math.min(3, st.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+      draw();
+    }, { passive: false });
     canvas.addEventListener("keydown", (e) => {
       const m = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.08], ArrowDown: [0, 0.08] }[e.key];
       if (m) { e.preventDefault(); st.yaw += m[0]; st.pitch = Math.max(-0.1, Math.min(Math.PI / 2 - 0.0001, st.pitch + m[1])); st.target = null; draw(); }
@@ -296,10 +301,11 @@ window.Frontier3D = (() => {
 
   function setData(d) { st.data = d; draw(); }
   function setShowHardware(v) { st.showHardware = Boolean(v); draw(); }
+  function setWheelZoom(v) { st.wheelZoom = Boolean(v); }
   function highlight(p) {
     st.highlight = p;
     if (p && !reduced.matches && st.pitch < 0.2) setView("3d"); else draw();
   }
   function highlightPair(p) { st.highlightPair = p; draw(); }
-  return { attach, setData, setView, setShowHardware, highlight, highlightPair, redraw: draw };
+  return { attach, setData, setView, setShowHardware, setWheelZoom, highlight, highlightPair, redraw: draw };
 })();

@@ -158,17 +158,19 @@ function renderHardware(hw) {
   $("#hw-pairs-sub").textContent = pairs.length
     ? `Closest fitting LLM ↔ Compute Hardware pairs (${ctxLabel}, ${kwhLabel} · ${ties} near-tie${ties === 1 ? "" : "s"} · hover/click row to highlight)`
     : `No hardware system fits the currently scored models at ${ctxLabel}.`;
-  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>Compute Hardware</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>$/1M tok</th><th>Break-even</th></tr>` +
+  tbl.innerHTML = `<tr><th>#</th><th>LLM</th><th>LLM Idx</th><th>Compute Hardware</th><th>Comp Idx</th><th>Host Idx</th><th>Price</th><th>VRAM (req/usable)</th><th>Decode</th><th>TTFT</th><th>3yr TCO</th><th>Break-even</th></tr>` +
     pairs.map((p, i) => `<tr class="hw-pair-row${selectedPairIdx === i ? " active" : ""}" data-pi="${i}" style="cursor:pointer">` +
       `<td>${p.rank}${p.near_tie ? ' <span class="badge b-done">near-tie</span>' : ""}</td>` +
       `<td>${link(p.llm_name, p.llm_source_url)} (${p.llm_score})</td>` +
+      `<td><b>${p.llm_ai_perf_index ?? "—"}</b></td>` +
       `<td>${link(p.hw_name, p.hw_source_url)}</td>` +
+      `<td><b>${p.hw_compute_perf_index ?? "—"}</b></td>` +
+      `<td><b>${p.hw_hosted_perf_index ?? "—"}</b></td>` +
       `<td>$${Math.round(p.hw_price_usd).toLocaleString("en-US")}</td>` +
       `<td>${p.llm_required_vram_gb ?? p.llm_vram_gb}/${p.hw_usable_vram_gb ?? p.hw_vram_gb} GB (+${p.vram_headroom_gb})</td>` +
       `<td>~${p.est_tok_s} tok/s</td>` +
       `<td>${p.est_ttft_s != null ? p.est_ttft_s.toFixed(2) + "s" : "—"}</td>` +
       `<td>${p.tco_monthly_usd != null ? "$" + Math.round(p.tco_monthly_usd) + "/mo" : "—"}</td>` +
-      `<td>${p.usd_per_1m_tokens != null ? "$" + p.usd_per_1m_tokens.toFixed(2) : "—"}</td>` +
       `<td>${p.breakeven_months != null ? p.breakeven_months.toFixed(1) + " mo" : "—"}</td></tr>`).join("");
   hwTbl.innerHTML = `<tr><th>System</th><th>Vendor</th><th>Price</th><th>VRAM (usable)</th><th>Best-Fit Model m*(h)</th><th>Hosted Intel</th><th>Hosted tok/s · TTFT</th><th>Hosted Idx</th><th>3yr TCO</th><th>Tier Break-Even</th></tr>` +
     [...hw.systems].sort((a, b) => (b.hosted_perf_index ?? -1) - (a.hosted_perf_index ?? -1) || a.price_usd - b.price_usd).map((s) =>
@@ -181,6 +183,40 @@ function renderHardware(hw) {
       `<td>${s.tco_monthly_usd != null ? "$" + Math.round(s.tco_monthly_usd) + "/mo" : "—"}</td>` +
       `<td>${s.hosted_api_tier ? `${esc(s.hosted_api_tier)}: ${s.hosted_breakeven_months != null ? s.hosted_breakeven_months.toFixed(1) + " mo" : "n/a"}` : "—"}</td></tr>`).join("");
   renderIndicesCard(hw.index_breakdown);
+  renderPca(hw.pca);
+}
+
+function renderPcaPlot(title, pca, color) {
+  if (!pca || !pca.points || !pca.points.length) return "";
+  const W = 380, H = 220, pad = 28;
+  const xs = pca.points.map((p) => p.pc1), ys = pca.points.map((p) => p.pc2);
+  const x0 = Math.min(...xs) - 0.3, x1 = Math.max(...xs) + 0.3;
+  const y0 = Math.min(...ys) - 0.3, y1 = Math.max(...ys) + 0.3;
+  const sx = (v) => pad + ((v - x0) / Math.max(x1 - x0, 0.01)) * (W - 2 * pad);
+  const sy = (v) => H - pad - ((v - y0) / Math.max(y1 - y0, 0.01)) * (H - 2 * pad);
+  const dots = pca.points.map((p) =>
+    `<circle cx="${sx(p.pc1).toFixed(1)}" cy="${sy(p.pc2).toFixed(1)}" r="${p.on_shell ? 5 : 3.5}" ` +
+    `fill="${p.on_shell ? color : "var(--surface-1)"}" stroke="${color}" stroke-width="1.8" style="cursor:pointer">` +
+    `<title>${esc(p.name)} (PC1=${p.pc1}, PC2=${p.pc2}${p.on_shell ? ", frontier" : ""})</title></circle>`
+  ).join("");
+  const top1 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc1) - Math.abs(a.pc1)).slice(0, 2).map((l) => `${l.feature} (${l.pc1 > 0 ? "+" : ""}${l.pc1})`).join(", ");
+  const top2 = [...(pca.loadings || [])].sort((a, b) => Math.abs(b.pc2) - Math.abs(a.pc2)).slice(0, 2).map((l) => `${l.feature} (${l.pc2 > 0 ? "+" : ""}${l.pc2})`).join(", ");
+  const ve = pca.var_explained || [0, 0];
+  return `<div><div style="font-weight:600;margin-bottom:4px">${esc(title)}</div>` +
+    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)">` +
+    `<line x1="${pad}" y1="${sy(0).toFixed(1)}" x2="${W - pad}" y2="${sy(0).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
+    `<line x1="${sx(0).toFixed(1)}" y1="${pad}" x2="${sx(0).toFixed(1)}" y2="${H - pad}" stroke="var(--border)" stroke-dasharray="3,3"/>` +
+    `${dots}` +
+    `<text x="${W / 2}" y="${H - 6}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">PC1 (${ve[0]}% var)</text>` +
+    `<text x="11" y="${H / 2}" text-anchor="middle" fill="var(--text-secondary)" font-size="10" transform="rotate(-90 11 ${H / 2})">PC2 (${ve[1]}% var)</text></svg>` +
+    `<div class="sub" style="font-size:11px;margin-top:4px">PC1 top: ${esc(top1)}<br>PC2 top: ${esc(top2)}</div></div>`;
+}
+
+function renderPca(pca) {
+  const el = $("#pca-grid");
+  if (!el || !pca) return;
+  el.innerHTML = renderPcaPlot("LLMs (standardized features)", pca.llm, "var(--series-1)") +
+    renderPcaPlot("Compute Hardware (standardized features)", pca.hw, "var(--good)");
 }
 
 function renderRugStrip(strip, color) {
@@ -597,6 +633,8 @@ for (const tblId of ["#ptable", "#hwtable"]) {
 }
 const showHwEl = $("#show-hw");
 if (showHwEl) showHwEl.addEventListener("change", () => Frontier3D.setShowHardware(showHwEl.checked));
+const wheelZoomEl = $("#wheel-zoom");
+if (wheelZoomEl) wheelZoomEl.addEventListener("change", () => Frontier3D.setWheelZoom(wheelZoomEl.checked));
 const ctxEl = $("#ctx-len");
 if (ctxEl) ctxEl.addEventListener("change", (e) => {
   if (e.target && e.target.name === "ctxlen") { hwCtxK = +e.target.value || 8; selectedPairIdx = null; Frontier3D.highlightPair(null); pollFrontier(); }
