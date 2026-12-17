@@ -34,7 +34,7 @@ shot() {  # url, file, width, height
 }
 shot "http://127.0.0.1:$port/" "$out/dashboard.png" 1440 1180
 shot "http://127.0.0.1:$port/?theme=dark" "$out/dashboard-dark.png" 1440 1180
-shot "http://127.0.0.1:$port/?scan=all" "$out/full.png" 1440 2300
+shot "http://127.0.0.1:$port/?scan=all" "$out/full.png" 1440 9000
 python3 - "$out" <<'PY'  # crop the scan panel from a tall capture (no extra dependencies)
 import sys, matplotlib.image as mpimg
 out = sys.argv[1]
@@ -44,7 +44,7 @@ img = mpimg.imread(f"{out}/full.png")
 bg = img[-5, 5, :3]
 rows = [i for i in range(img.shape[0]) if not (abs(img[i, 20:-20, :3] - bg).max() < 0.02)]
 bottom = rows[-1] + 12
-top = max(0, bottom - 420)
+top = max(0, bottom - 480)
 mpimg.imsave(f"{out}/scan.png", img[top:bottom])
 PY
 rm -f "$out/full.png"

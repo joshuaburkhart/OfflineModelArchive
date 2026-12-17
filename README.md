@@ -55,6 +55,8 @@ onto removable drives:
   - a smooth scrolling chart of archive download speed against system network traffic, with a
     1/5/10-minute window, a smoothing slider, and legend entries that show or hide each line
   - drive usage: other data, archive, still to download, and free space after
+  - storage allocation: set the archive's size, swap space for replacements, and minimum free space
+  - compute hardware paired with the models it can run, with estimated speed and cost
   - an interactive score-vs-size chart
   - recent events
 - **Ready to use offline.** Every model folder gets `SHA256SUMS`, `RUN.md` (llama.cpp command)
@@ -112,6 +114,7 @@ score_label = "AA Intelligence Index v5 (Dec 2026)"   # what `score` means
 [archive]
 root = "/media/you/ArchiveDrive/models"
 min_free_gb = 500                 # pause below this much free space
+swap_gb = 400                     # optional: reserve room for replacements
 mirrors = ["huggingface", "modelscope"]
 
 [tiers]                           # grouped by minimum hardware; this is also the download order
@@ -168,6 +171,27 @@ Drag to rotate; presets show the 2D Storage × Score, VRAM × Score and top-down
 
 ![Frontier surface](docs/images/frontier.png)
 
+### Compute hardware: what to run the models on
+
+The dashboard also compares a built-in catalog of new, pre-built computers and pairs them with
+your models. Hardware appears as a second shell in the 3D chart (turn it off with **Hardware
+shell**).
+
+- **Pairing:** a model is paired with a computer only if it fits in that computer's memory. The
+  table below the chart lists the closest pairs; click a column heading to sort by it.
+- **Context length:** 8k, 32k or 128k. Longer contexts need more memory and run slower.
+- **Electricity rate:** a slider, with presets for US cities. It affects the three-year cost and
+  the break-even time against a cloud API.
+- **Index weighting:** *Anderson ICW* weights each measure by how much independent information it
+  adds; *Manual* uses fixed weights. **How the Indices Are Built** shows the equations.
+- **PCA biplots:** rotatable 3D views of how the measures vary together.
+
+**These figures are estimates, not benchmarks.** Speeds and costs are calculated from published
+specifications, catalog prices and stated assumptions (for example, 4 hours of use a day and a
+cloud comparison at 50 million tokens a month). Check the price and specifications with the seller before
+buying. The catalog ships with `oma`; the daily scan checks that the product links respond, but
+doesn't update prices.
+
 ### Storage-driven replacements (always your decision)
 
 Storage runs out long before interesting models do, so `oma` proposes **replacements** for every
@@ -203,7 +227,8 @@ the config file, and take effect within seconds.
 Each proposal shows whether its download fits. If it doesn't, it can't be approved until you change
 the allocation. Approved replacements still download at the archive limit, since they use swap.
 
-The approval endpoint only accepts requests from this machine. Each request must carry a
+The endpoints that approve replacements and save storage settings only accept requests from this
+machine. Each request must carry a
 random token embedded in the page at startup; anything else gets a 403.
 
 ## Runtimes: everything needed to run the models
@@ -239,8 +264,8 @@ config or the source code.
 4. **Keep only frontier improvements:** a candidate qualifies only if **no archived model is both
    smaller and at least as good**. That means a better score at some size, or the same score in
    fewer GB. Everything else is skipped, with the reason recorded.
-5. **Add, within budgets:** qualifying models up to `max_model_gb` that fit your `budget_gb` and
-   free space are queued automatically. They're stored in `_manager/discovered.json`, and the
+5. **Add, within budgets:** qualifying models up to `max_model_gb` that fit your `budget_gb`,
+   archive allocation and free space (not counting swap space) are queued automatically. They're stored in `_manager/discovered.json`, and the
    running downloader picks them up within a minute. Anything else becomes a suggestion.
 
 | Need | Sources (all public; only Artificial Analysis needs a free key) |
@@ -321,6 +346,7 @@ Archive layout:
 | `oma verify [id…]` | Re-hash completed models against `SHA256SUMS` (offline) |
 | `oma plot [-o FILE] [--demo] [--highlight ID]` | 3D frontier PNG (needs the `[plot]` extra) |
 | `oma replacements` | Models inside the shell, with what would replace them and why |
+| `oma storage [--allocation-gb GB\|none] [--swap-gb GB] [--min-free-gb GB]` | Show or change the storage allocation |
 | `oma approve ID [-y]` / `oma reject ID` | Decide on a replacement (deletion waits for verification) |
 | `oma scan [--dry-run]` | Look for new models beyond the score-per-GB frontier (run daily by the timer) |
 | `oma discoveries [-n N]` | Show the latest scan report |

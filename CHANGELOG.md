@@ -4,6 +4,9 @@
 
 - Storage allocation on the dashboard and in `oma storage`: archive allocation, swap space reserved
   for replacements, and minimum free space; saved in `_manager/storage.json`
+- Compute hardware on the dashboard: a catalog of pre-built computers, a hardware shell in the 3D
+  chart, model-to-hardware pairs with estimated speed and three-year cost, and PCA biplots
+- Scan countdown and live progress on the dashboard
 - Replacements show whether they fit, and can't be approved when they don't
 - Fixed: an approved replacement was offered again as a replacement for itself, queuing copies
 - Fixed: models over the largest `tier_max_gb` were filed under `runtimes/`

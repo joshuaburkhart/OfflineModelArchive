@@ -1,7 +1,9 @@
 """Local dashboard: a stdlib HTTP server for the static page and JSON endpoints.
 
 Endpoints: ``/`` (page with initial data inlined), ``/app.js``, ``/style.css``,
-``/state.json``, ``/perf.json``, ``/telemetry.json`` and ``/events``.
+``/state.json``, ``/perf.json``, ``/telemetry.json``, ``/frontier.json``, ``/scan.json``,
+``/storage.json`` and ``/events``. ``POST /api/replacements/<id>/approve|reject`` and
+``POST /api/storage`` make changes; they need a local origin and the page's token.
 Binds to 127.0.0.1 by default; it has no authentication, so do not expose it publicly.
 """
 
