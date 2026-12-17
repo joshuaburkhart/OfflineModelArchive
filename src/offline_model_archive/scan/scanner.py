@@ -37,7 +37,13 @@ from offline_model_archive.scan.catalog import (
 from offline_model_archive.scan.frontier import Point, Point3, dominates, frontier
 from offline_model_archive.scan.http import Fetcher
 from offline_model_archive.scan.sizes import HubApi, check_modelscope, check_ollama, find_build
-from offline_model_archive.scan.store import load_discovered, report_path, save_discovered
+from offline_model_archive.scan.store import (
+    largest_tier,
+    load_discovered,
+    report_path,
+    save_discovered,
+)
+from offline_model_archive.storage import load_settings
 from offline_model_archive.vram import estimate_from_bytes, estimate_vram_gb
 
 log = logging.getLogger(__name__)
@@ -93,7 +99,7 @@ def tier_for(cfg: Config, gb: float) -> str:
     for tier, max_gb in sorted(cfg.scan.tier_max_gb.items(), key=lambda kv: kv[1]):
         if gb <= max_gb:
             return tier
-    return list(cfg.tiers)[-1]
+    return largest_tier(cfg)
 
 
 def candidate_entries(
@@ -163,6 +169,9 @@ def run_scan(
             if q.storage_gb <= c.storage_gb and q.vram_gb <= c.vram_gb and q.score >= c.score
         ]
         return min(found, key=lambda q: q.storage_gb) if found else None
+
+    storage = load_settings(cfg)
+    reserved_gb = storage.min_free_gb + storage.swap_gb  # swap is for approved replacements only
 
     discovered = load_discovered(cfg)
     ignored = {str(x).lower() for x in discovered.get("ignored", [])}
@@ -266,14 +275,14 @@ def run_scan(
                 decision="suggest", reason="gated repo: accept its license on Hugging Face first"
             )
             continue
-        limits = [x for x in (s.budget_gb, cfg.archive.storage_limit_gb) if x is not None]
+        limits = [x for x in (s.budget_gb, storage.allocation_gb) if x is not None]
         if limits and (planned_total + build.size_bytes) / 1e9 > min(limits):
             row.update(
                 decision="suggest",
                 reason=f"over the storage limit ({min(limits):.0f} GB); approve replacements to make room",
             )
             continue
-        if free_bytes - remaining - build.size_bytes < cfg.archive.min_free_gb * 1e9:
+        if free_bytes - remaining - build.size_bytes < reserved_gb * 1e9:
             row.update(
                 decision="suggest",
                 reason="not enough free space on the drive after queued downloads",

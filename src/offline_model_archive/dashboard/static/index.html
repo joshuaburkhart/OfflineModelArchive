@@ -81,6 +81,19 @@
       <h2 class="title">Archive drive</h2>
       <div class="sub">Partition holding the download directory</div>
       <div id="disk"></div>
+      <form id="storage-form" class="storage" aria-labelledby="storage-title" novalidate>
+        <h3 id="storage-title">Storage allocation</h3>
+        <label for="st-allocation">Archive allocation</label>
+        <span class="gb"><input id="st-allocation" name="allocation_gb" type="number" min="1" step="any" placeholder="No limit" aria-describedby="st-allocation-help"> GB</span>
+        <p id="st-allocation-help">The most space your kept models may use. Leave it empty for no limit.</p>
+        <label for="st-swap">Swap space</label>
+        <span class="gb"><input id="st-swap" name="swap_gb" type="number" min="0" step="any" aria-describedby="st-swap-help"> GB</span>
+        <p id="st-swap-help">Set aside for a new model while the one it replaces is still on the drive. Other downloads can't use it.</p>
+        <label for="st-min">Minimum free space</label>
+        <span class="gb"><input id="st-min" name="min_free_gb" type="number" min="0" step="any" aria-describedby="st-min-help"> GB</span>
+        <p id="st-min-help">Never used. All downloads pause below this.</p>
+        <div class="storage-foot"><span id="storage-msg" role="status"></span><button type="submit" class="btn primary" id="storage-save" disabled>Save</button></div>
+      </form>
     </div>
   </section>
 

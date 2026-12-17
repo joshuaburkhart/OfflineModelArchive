@@ -23,8 +23,10 @@ from offline_model_archive.scan.replace import (
     clean_retired,
     removal_targets,
     replacement_targets,
+    swap_targets,
 )
 from offline_model_archive.sources import DirectSource, Source, build_sources
+from offline_model_archive.storage import load_settings
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +171,11 @@ def _net_bytes(j: Job) -> int:
     return max(0, j.done - j.mark0) if j.mark0 is not None else 0
 
 
+def soft_guard(guard: str | None) -> bool:
+    """Guards that hold back ordinary downloads but let approved replacements continue."""
+    return bool(guard and guard.startswith(("storage limit", "swap space")))
+
+
 class Manager:
     def __init__(
         self,
@@ -197,6 +204,7 @@ class Manager:
         )
         self.guard: str | None = None
         self.archive_bytes = 0  # bytes on disk for all queued items (updated with the state)
+        self.swap_bytes = 0  # bytes on disk of replacements whose old model is still there
         self.removing: dict[str, str] = {}  # approved for replacement: model id -> replacing id
         self.allowed: set[str] = (
             set()
@@ -264,13 +272,17 @@ class Manager:
     def check_guard(self) -> str | None:
         if not self.paths.available():
             return "archive unavailable (drive unplugged?)"
+        s = load_settings(self.cfg)  # re-read every tick: the dashboard can change it
         free = self.free_bytes()
-        if free < self.a.min_free_gb * 1e9:
+        if free < s.min_free_gb * 1e9:
             return f"low disk: {human(free)} free"
-        limit = self.a.storage_limit_gb
+        limit = s.allocation_gb
         if limit is not None and self.archive_bytes >= limit * 1e9:
-            return (f"storage limit reached ({human(self.archive_bytes)} of {limit:g} GB): "
-                    "approve replacements or raise storage_limit_gb")  # fmt: skip
+            return (f"storage limit reached: {human(self.archive_bytes)} of {limit:g} GB; "
+                    "approve replacements or raise the archive allocation")  # fmt: skip
+        swap_left = max(0.0, s.swap_gb * 1e9 - self.swap_bytes)
+        if swap_left and free < s.min_free_gb * 1e9 + swap_left:
+            return "swap space reserved: the rest of the free space is kept for replacements"
         return None
 
     def reap(self) -> None:
@@ -325,9 +337,7 @@ class Manager:
         now = time.time()
         for key, j in self.jobs.items():
             mid = key[0]
-            at_limit_ok = bool(
-                self.guard and self.guard.startswith("storage limit") and mid in self.allowed
-            )
+            at_limit_ok = soft_guard(self.guard) and mid in self.allowed
             if (
                 paused_all
                 or (self.guard and not at_limit_ok)
@@ -478,21 +488,22 @@ class Manager:
         paused_all = bool(c.get("paused_all"))
         paused, skipped = set(c.get("paused") or []), set(c.get("skipped") or [])
         guard = self.check_guard()
-        if guard != self.guard:
+        # Compare the kind only: the numbers in the text change while a replacement downloads.
+        if (guard or "").split(":")[0] != (self.guard or "").split(":")[0]:
             self.events.emit(
                 "WARN" if guard else "INFO",
                 None,
                 f"guard: {guard}" if guard else "guard cleared, resuming",
             )
-            self.guard = guard
+        self.guard = guard
         self.reap()
         self.apply_replacements()
         self.removing = removal_targets(self.cfg) if self._has_replacements() else {}
         targets = replacement_targets(self.cfg) if self.removing else set()
         self.allowed = targets | {r for m in self.models if m.id in targets for r in m.requires}
         self.watchdog(c, paused_all, paused, skipped)
-        if not paused_all and (not guard or guard.startswith("storage limit")):
-            # At the storage limit only approved replacement downloads may proceed.
+        if not paused_all and (not guard or soft_guard(guard)):
+            # At the allocation, or with only swap space left, only approved replacement downloads may proceed.
             only = self.allowed if guard else None
             self.schedule(c, paused, skipped, only=only)
         self.write_state(paused_all, paused, skipped)
@@ -546,7 +557,8 @@ class Manager:
             st = "queued"
         else:
             st = "planned"
-        if self.guard and st in ("downloading", "queued"):
+        held = self.guard and not (soft_guard(self.guard) and m.id in self.allowed)
+        if held and st in ("downloading", "queued"):
             st = "paused"
         left = m.total_bytes - done_b
         show_error = st in (
@@ -600,8 +612,13 @@ class Manager:
                 / (self.samples[-1][0] - self.samples[0][0]),
             )
         done = sum(m["done_bytes"] for m in models)
-        total = sum(m["total_bytes"] for m in models)
-        self.archive_bytes = done
+        # A model being replaced won't download any further, so its missing bytes aren't work left.
+        total = sum(
+            m["done_bytes"] if m["id"] in self.removing else m["total_bytes"] for m in models
+        )
+        swapping = swap_targets(self.cfg) if self._has_replacements() else set()
+        self.swap_bytes = sum(m["done_bytes"] for m in models if m["id"] in swapping)
+        self.archive_bytes = done - self.swap_bytes  # kept models; swap has its own allowance
         state = {
             "updated": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "updated_epoch": now,

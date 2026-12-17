@@ -96,6 +96,7 @@ class ArchiveSettings:
     mirrors: tuple[str, ...] = KNOWN_MIRRORS
     docs: tuple[str, ...] = DEFAULT_DOCS
     storage_limit_gb: float | None = None  # pause the queue when the archive reaches this size
+    swap_gb: float = 0.0  # reserved for replacements while the old model is still there
 
 
 RUNTIME_TIER = "runtimes"
@@ -222,6 +223,7 @@ def parse_config(data: Mapping[str, Any], source: Path | None = None) -> Config:
             mirrors=mirrors,
             docs=_strs(arch.get("docs", list(DEFAULT_DOCS)), "archive.docs"),
             storage_limit_gb=_num(arch.get("storage_limit_gb"), "archive.storage_limit_gb"),
+            swap_gb=float(arch.get("swap_gb", 0)),
         )
     except (TypeError, ValueError) as e:
         raise ConfigError(f"[archive]: {e}") from e

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Storage allocation on the dashboard and in `oma storage`: archive allocation, swap space reserved
+  for replacements, and minimum free space; saved in `_manager/storage.json`
+- Replacements show whether they fit, and can't be approved when they don't
+- Fixed: an approved replacement was offered again as a replacement for itself, queuing copies
+- Fixed: models over the largest `tier_max_gb` were filed under `runtimes/`
+- Fixed: models being replaced counted as work left, so free space after downloads was understated
+
 ## 0.5.0 (2026-12-10)
 
 - 3D frontier (score × storage × estimated VRAM): a translucent staircase surface on the dashboard

@@ -234,6 +234,38 @@ def cmd_replacements(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_storage(args: argparse.Namespace) -> int:
+    from offline_model_archive.storage import save_settings, usage
+
+    cfg = _load(args)
+    if not cfg.paths.available():
+        print("the archive drive is not available", file=sys.stderr)
+        return 2
+    try:
+        changes: dict[str, float | None] = {}
+        if args.allocation_gb is not None:
+            none = args.allocation_gb.lower() == "none"
+            changes["allocation_gb"] = None if none else float(args.allocation_gb)
+        if args.swap_gb is not None:
+            changes["swap_gb"] = args.swap_gb
+        if args.min_free_gb is not None:
+            changes["min_free_gb"] = args.min_free_gb
+        u = save_settings(cfg, changes) if changes else usage(cfg)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    s = u["settings"]
+    limit = "no limit" if s["allocation_gb"] is None else f"{s['allocation_gb']:,.1f} GB"
+    print(
+        f"archive       {u['kept_gb']:,.1f} GB used, {limit}\n"
+        f"swap space    {u['swap_used_gb']:,.1f} GB used of {s['swap_gb']:,.1f} GB\n"
+        f"minimum free  {s['min_free_gb']:,.1f} GB\n"
+        f"drive         {u['free_gb']:,.1f} GB free of {u['total_gb']:,.1f} GB, "
+        f"{u['remaining_gb']:,.1f} GB still to download"
+    )
+    return 0
+
+
 def cmd_decide(args: argparse.Namespace) -> int:
     from offline_model_archive.scan import replace
 
@@ -375,6 +407,11 @@ def build_parser() -> argparse.ArgumentParser:
         "replacements", help="models inside the frontier surface and what would replace them"
     )
     s.set_defaults(func=cmd_replacements)
+    s = sub.add_parser("storage", help="show or change the archive allocation and swap space")
+    s.add_argument("--allocation-gb", metavar="GB", help="most space for kept models, or 'none'")
+    s.add_argument("--swap-gb", type=float, metavar="GB", help="space reserved for replacements")
+    s.add_argument("--min-free-gb", type=float, metavar="GB", help="space never used")
+    s.set_defaults(func=cmd_storage)
     s = sub.add_parser(
         "approve",
         help="approve a replacement (the old model is deleted after the new one verifies)",

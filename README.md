@@ -190,9 +190,18 @@ model inside the shell. Each proposal says exactly why. For example:
   decision.
 - **Your config is never edited:** replaced models are retired in `_manager/discovered.json`.
 
-**Storage limit:** set `storage_limit_gb` in `[archive]`. When the archive reaches it, the queue
-pauses with a banner ("approve replacements or raise the limit"), and the scan stops adding
-models. Approved replacement downloads still proceed, since they free space once verified.
+**Storage allocation:** set these on the dashboard (under **Archive drive**), with `oma storage`, or
+in `[archive]`. Dashboard and command-line changes are saved in `_manager/storage.json`, override
+the config file, and take effect within seconds.
+
+| Setting | Config key | What it does |
+|---|---|---|
+| Archive allocation | `storage_limit_gb` | The most space kept models may use. At the limit, ordinary downloads pause and the scan stops adding models. |
+| Swap space | `swap_gb` | Set aside for a new model while the one it replaces is still on the drive. Ordinary downloads can't use it. |
+| Minimum free space | `min_free_gb` | Never used. All downloads pause below it. |
+
+Each proposal shows whether its download fits. If it doesn't, it can't be approved until you change
+the allocation. Approved replacements still download at the archive limit, since they use swap.
 
 The approval endpoint only accepts requests from this machine. Each request must carry a
 random token embedded in the page at startup; anything else gets a 403.

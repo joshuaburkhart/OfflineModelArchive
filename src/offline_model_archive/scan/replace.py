@@ -17,6 +17,7 @@ If B never verifies, A is kept.
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -27,10 +28,12 @@ from offline_model_archive.events import EventLog, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
 from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
 from offline_model_archive.scan.store import load_discovered, report_path, save_discovered
+from offline_model_archive.storage import replacement_fit, usage
 from offline_model_archive.vram import LABEL as VRAM_LABEL
 from offline_model_archive.vram import estimate_from_bytes, estimate_vram_gb
 
 ACTIVE = ("approved", "downloading-replacement")
+_approve_lock = threading.Lock()  # the dashboard serves requests on several threads
 
 
 def state_path(cfg: Config) -> Path:
@@ -70,8 +73,13 @@ def archived_points(
 
 
 def candidate_points(
-    report: dict[str, Any], archived_ids: set[str]
+    report: dict[str, Any], archived_ids: set[str], archived_repos: set[str]
 ) -> list[tuple[Point3, dict[str, Any]]]:
+    """Downloadable candidates from the latest scan, minus anything already in the queue.
+
+    The report is up to a day old, so a candidate queued since then (by an approval) is matched by
+    repository. Otherwise it would be offered as a replacement for itself.
+    """
     out = []
     for c in report.get("candidates", []):
         if (
@@ -79,6 +87,7 @@ def candidate_points(
             or not c.get("build")
             or c.get("id") in archived_ids
             or c.get("decision") == "added"
+            or {str(c.get(k) or "").lower() for k in ("repo", "upstream")} & archived_repos
         ):
             continue
         vram = c.get("vram_gb") or estimate_from_bytes(int(c["gb"] * 1e9))
@@ -133,14 +142,19 @@ def compute(
     state = load_state(cfg)
     archived = archived_points(cfg, models, report)
     ids = {p.id for p in archived}
-    cands = candidate_points(report, ids)
+    repos = {str(r).lower() for m in models for r in (m.repo, m.upstream) if r}
+    cands = candidate_points(report, ids, repos)
+    removing = removal_targets(cfg)
+    space = usage(cfg, models)
     shell = {p.id for p in pareto(archived)}
-    options: list[tuple[Point3, dict[str, Any] | None]] = [(p, None) for p in archived] + [
-        (p, r) for p, r in cands
-    ]
+    options: list[tuple[Point3, dict[str, Any] | None]] = [
+        (p, None) for p in archived if p.id not in removing
+    ] + [(p, r) for p, r in cands]
 
     proposals = []
     for a in archived:
+        if a.id in removing:
+            continue  # already decided; its record is added below
         doms = [(b, row) for b, row in options if b.id != a.id and dominates(b, a)]
         if not doms:
             continue
@@ -157,6 +171,7 @@ def compute(
             "frees_gb": round(a.storage_gb - (0 if b.archived else b.storage_gb), 2),  # net of the download
             "download_gb": 0 if b.archived else b.storage_gb,
             "explanation": explanation(a, b, b.archived, b.storage_gb),
+            "fit": replacement_fit(space, a.storage_gb, 0 if b.archived else b.storage_gb),
             "score_source": (row or {}).get("score_source"),
             "updated": saved.get("updated"),
         })  # fmt: skip
@@ -212,8 +227,8 @@ def compute(
         "surface": envelope(archived),
         "hardware": hw_payload,
         "proposals": proposals,
-        "storage_limit_gb": cfg.archive.storage_limit_gb,
-        "archive_gb": round(sum(m.total_bytes for m in models) / 1e9, 1),
+        "storage_limit_gb": space["settings"]["allocation_gb"],
+        "archive_gb": round(space["kept_gb"], 1),
         "unscored": [m.name for m in models if m.kind == "model" and m.id not in ids],
     }
 
@@ -235,11 +250,18 @@ def find(cfg: Config, pid: str) -> dict[str, Any]:
 
 def approve(cfg: Config, pid: str, hub: Any = None) -> dict[str, Any]:
     """Approve a proposal: queue the replacement if needed; deletion waits for its verification."""
+    with _approve_lock:
+        return _approve(cfg, pid, hub)
+
+
+def _approve(cfg: Config, pid: str, hub: Any) -> dict[str, Any]:
     from offline_model_archive.control import apply as control_apply
 
     p = find(cfg, pid)
     if p["status"] not in ("proposed",):
         raise ValueError(f"proposal is already {p['status']}")
+    if not p["fit"]["ok"]:
+        raise ValueError(f"not enough space: {p['fit']['reason']}")
     events = EventLog(cfg.paths.events)
     keep = p["keep"]
     if keep["archived"]:
@@ -301,6 +323,15 @@ def replacement_targets(cfg: Config) -> set[str]:
         if saved.get("status") in ACTIVE:
             out.add(saved.get("queued_id") or saved["proposal"]["keep"]["id"])
     return out
+
+
+def swap_targets(cfg: Config) -> set[str]:
+    """Replacements downloaded into swap space: new models whose old one is still on the drive."""
+    return {
+        saved["queued_id"]
+        for saved in load_state(cfg)["proposals"].values()
+        if saved.get("status") in ACTIVE and saved.get("queued_id")
+    }
 
 
 def removal_targets(cfg: Config) -> dict[str, str]:
