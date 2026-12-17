@@ -201,3 +201,14 @@ table.scan .why { color: var(--text-secondary); }
   .row { grid-template-columns: 96px minmax(0, 1fr) 90px; }
   .row > :nth-child(n+4) { display: none; }
 }
+
+/* storage allocation */
+.storage { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.storage h3 { grid-column: 1 / -1; font-size: 13px; margin: 0 0 4px; }
+.storage p { grid-column: 1 / -1; margin: 0 0 8px; font-size: 12px; color: var(--text-secondary); }
+.storage .gb { color: var(--text-secondary); white-space: nowrap; }
+.storage input { font: inherit; width: 96px; text-align: right; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-0); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.storage input:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+.storage-foot { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12.5px; color: var(--text-secondary); }
+.storage-foot .bad, .repl .nofit { color: var(--crit-text); }
+.btn:disabled { opacity: .5; cursor: default; }

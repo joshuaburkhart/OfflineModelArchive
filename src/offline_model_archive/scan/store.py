@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from offline_model_archive.config import Config, ModelSpec
+from offline_model_archive.config import RUNTIME_TIER, Config, ModelSpec
 from offline_model_archive.events import read_json, write_json_atomic
 
 
@@ -105,8 +105,13 @@ def save_discovered(cfg: Config, data: dict[str, Any]) -> None:
     write_json_atomic(discovered_path(cfg), data)
 
 
+def largest_tier(cfg: Config) -> str:
+    """The last model tier. The runtimes tier (appended after it) is for software only."""
+    return [t for t in cfg.tiers if t != RUNTIME_TIER][-1]
+
+
 def spec_from_discovered(d: dict[str, Any], cfg: Config) -> ModelSpec:
-    tier = d["tier"] if d.get("tier") in cfg.tiers else list(cfg.tiers)[-1]
+    tier = d["tier"] if d.get("tier") in cfg.tiers else largest_tier(cfg)
     return ModelSpec(
         id=d["id"],
         name=d["name"],

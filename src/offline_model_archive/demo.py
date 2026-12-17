@@ -131,6 +131,17 @@ def demo_state(now: float | None = None) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def demo_storage() -> dict[str, Any]:
+    disk = demo_telemetry()["disk"]
+    kept, left = disk["archive_bytes"] / GB, disk["remaining_bytes"] / GB
+    return {
+        "settings": {"allocation_gb": 1200.0, "swap_gb": 350.0, "min_free_gb": 500.0},
+        "total_gb": disk["total"] / GB, "free_gb": disk["free"] / GB,
+        "other_gb": max(0, disk["used"] / GB - kept), "kept_gb": kept, "remaining_gb": left,
+        "kept_planned_gb": kept + left, "swap_used_gb": 0.0, "swap_committed_gb": 0.0,
+    }  # fmt: skip
+
+
 def demo_perf() -> list[dict[str, Any]]:
     return [
         {"name": n, "score": s, "gb": g, "archived": a, "pts_per_100gb": round(100 * s / g, 2)}
@@ -274,6 +285,6 @@ def demo_frontier(
     hw["scanned_at"] = "2026-12-13T00:00:00"
     return {
         "metric_label": "AA Intelligence Index v5", "vram_label": LABEL, "points": points,
-        "surface": envelope(archived), "hardware": hw, "proposals": proposals, "storage_limit_gb": 2200,
-        "archive_gb": 1650.2, "unscored": ["Gemma 4 31B", "Muse Glimmer 30B", "Devstral Small 2 24B"],
+        "surface": envelope(archived), "hardware": hw, "proposals": proposals, "storage_limit_gb": 1200,
+        "archive_gb": 102.0, "unscored": ["Gemma 4 31B", "Muse Glimmer 30B", "Devstral Small 2 24B"],
     }  # fmt: skip

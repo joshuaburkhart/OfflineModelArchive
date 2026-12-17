@@ -1,7 +1,9 @@
 """Local dashboard: a stdlib HTTP server for the static page and JSON endpoints.
 
 Endpoints: ``/`` (page with initial data inlined), ``/app.js``, ``/style.css``,
-``/state.json``, ``/perf.json``, ``/telemetry.json`` and ``/events``.
+``/state.json``, ``/perf.json``, ``/telemetry.json``, ``/frontier.json``, ``/scan.json``,
+``/storage.json`` and ``/events``. ``POST /api/replacements/<id>/approve|reject`` and
+``POST /api/storage`` make changes; they need a local origin and the page's token.
 Binds to 127.0.0.1 by default; it has no authentication, so do not expose it publicly.
 """
 
@@ -58,6 +60,10 @@ class DataProvider(Protocol):
 
     def decide(self, proposal_id: str, action: str) -> dict[str, Any]: ...
 
+    def storage(self) -> dict[str, Any] | None: ...
+
+    def save_storage(self, changes: dict[str, Any]) -> dict[str, Any]: ...
+
 
 class LiveProvider:
     def __init__(self, cfg: Config, telemetry: Telemetry | None = None) -> None:
@@ -94,6 +100,16 @@ class LiveProvider:
         if action == "approve":
             return replace.approve(self.cfg, proposal_id)
         return replace.reject(self.cfg, proposal_id)
+
+    def storage(self) -> dict[str, Any] | None:
+        from offline_model_archive.storage import usage
+
+        return usage(self.cfg) if self.cfg.paths.available() else None
+
+    def save_storage(self, changes: dict[str, Any]) -> dict[str, Any]:
+        from offline_model_archive.storage import save_settings
+
+        return save_settings(self.cfg, changes)
 
     def scan(self) -> dict[str, Any] | None:
         from offline_model_archive.scan.store import next_scan_info, report_path, scan_status_path
@@ -136,9 +152,23 @@ class DemoProvider:
         return demo_scan()
 
     def __init__(self) -> None:
-        from offline_model_archive.demo import demo_frontier
+        from offline_model_archive.demo import demo_frontier, demo_storage
 
         self._frontier = demo_frontier()
+        self._storage = demo_storage()
+
+    def storage(self) -> dict[str, Any] | None:
+        return self._storage
+
+    def save_storage(self, changes: dict[str, Any]) -> dict[str, Any]:
+        from dataclasses import asdict
+
+        from offline_model_archive.storage import StorageSettings, check_settings, parse_settings
+
+        new = parse_settings(changes, StorageSettings(**self._storage["settings"]))
+        check_settings(new, self._storage)
+        self._storage = {**self._storage, "settings": asdict(new)}
+        return self._storage
 
     def frontier(
         self, *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
@@ -178,6 +208,7 @@ def render_index(provider: DataProvider, token: str = "") -> bytes:
         "telemetry": provider.telemetry(),
         "events": provider.events(),
         "scan": provider.scan(),
+        "storage": provider.storage(),
     }
     # Inline the first frame so the page is complete on first paint (and for screenshots).
     blob = json.dumps(initial).replace("</", "<\\/")
@@ -252,20 +283,36 @@ def make_handler(
                 return self.send_json(
                     provider.frontier(context_k=ctx_k, kwh_rate=kwh, weight_mode=w_mode)
                 )
+            if path == "/storage.json":
+                return self.send_json(provider.storage())
             if path == "/scan.json":
                 return self.send_json(provider.scan())
             if path == "/events":
                 return self.send("\n".join(provider.events()), "text/plain; charset=utf-8")
             return self.send("not found", "text/plain", 404)
 
+        def save_storage(self) -> None:
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                changes = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else None
+            except ValueError:
+                changes = None
+            if not isinstance(changes, dict):
+                return self.send("bad request", "text/plain", 400)
+            try:
+                return self.send_json(provider.save_storage(changes))
+            except ValueError as e:
+                return self.send(str(e), "text/plain; charset=utf-8", 409)
+
         def do_POST(self) -> None:
-            """Approve or reject a replacement: local origin + per-start token required."""
+            """Decide a replacement or save storage settings: local origin + per-start token."""
             parts = [unquote(x) for x in self.path.split("?", 1)[0].strip("/").split("/")]
-            if (
-                len(parts) != 4
-                or parts[:2] != ["api", "replacements"]
-                or parts[3] not in ("approve", "reject")
-            ):
+            decision = (
+                len(parts) == 4
+                and parts[:2] == ["api", "replacements"]
+                and parts[3] in ("approve", "reject")
+            )
+            if not decision and parts != ["api", "storage"]:
                 return self.send("not found", "text/plain", 404)
             origin = self.headers.get("Origin")
             if (
@@ -274,6 +321,8 @@ def make_handler(
                 or not secrets.compare_digest(self.headers.get("X-OMA-Token", ""), secret)
             ):
                 return self.send("forbidden", "text/plain", 403)
+            if not decision:
+                return self.save_storage()
             try:
                 result = provider.decide(parts[2], parts[3])
             except KeyError:

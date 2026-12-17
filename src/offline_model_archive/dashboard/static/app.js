@@ -485,8 +485,8 @@ function renderReplacements(d) {
       <div><span class="badge b-${p.status}">${esc(p.status.replace(/-/g, " "))}</span>
         <p style="margin-top:6px">${esc(p.explanation)}</p>
         <div class="chips"><span>net space freed ${gbText(p.frees_gb)}</span>${p.download_gb ? `<span>downloads ${gbText(p.download_gb)} first</span>` : "<span>replacement already archived</span>"}
-          <span>VRAM ${p.remove.vram_gb} → ${p.keep.vram_gb} GB</span><span>score ${p.remove.score} → ${p.keep.score}</span></div></div>
-      <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}">Approve</button><button type="button" class="btn" data-act="reject" data-i="${i}">Reject</button>` : ""}
+          <span>VRAM ${p.remove.vram_gb} → ${p.keep.vram_gb} GB</span><span>score ${p.remove.score} → ${p.keep.score}</span></div>${p.status === "proposed" && p.download_gb && p.fit ? `<p class="${p.fit.ok ? "sub" : "nofit"}" style="margin-top:6px">${esc(p.fit.reason)}${p.fit.ok ? "" : " Change the storage allocation to approve this."}</p>` : ""}</div>
+      <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}"${p.fit && !p.fit.ok ? " disabled" : ""}>Approve</button><button type="button" class="btn" data-act="reject" data-i="${i}">Reject</button>` : ""}
         <button type="button" class="btn" data-act="show" data-i="${i}" aria-pressed="${selected === p.id}">${selected === p.id ? "Hide" : "Show"} in 3D</button></div>
     </div>`).join("");
 }
@@ -711,6 +711,60 @@ function renderDisk(d) {
     (after < 0 ? `<div class="banner crit">✕ Not enough space: the remaining downloads exceed free space by ${bytes(-after)}.</div>` : "");
 }
 
+/* ---------------- storage allocation ---------------- */
+const STORAGE_FIELDS = ["allocation_gb", "swap_gb", "min_free_gb"];
+let lastStorage = null, storageDirty = false;
+const storageInput = (name) => $(`#storage-form input[name="${name}"]`);
+function storageMessage(text, bad = false) {
+  const el = $("#storage-msg");
+  el.textContent = text;
+  el.classList.toggle("bad", bad);
+}
+/** The form's values in GB (null = no limit), or undefined for a field that isn't a valid amount. */
+function storageValue(name) {
+  const el = storageInput(name);
+  if (el.validity.badInput) return undefined;
+  if (el.value === "") return name === "allocation_gb" ? null : undefined;
+  const v = Number(el.value);
+  return Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+function storageSummary() {
+  if (!lastStorage) return;
+  const d = lastStorage, [alloc, swap, min] = STORAGE_FIELDS.map(storageValue);
+  if (alloc === undefined || swap === undefined || min === undefined) { storageMessage("Enter each amount as a number of GB.", true); return; }
+  const left = d.total_gb - d.other_gb - Math.max(alloc || 0, d.kept_planned_gb) - swap - min;
+  if (left < 0) storageMessage(`Over the drive's size by ${gbText(-left)}.`, true);
+  else if (alloc !== null && alloc < d.kept_gb) storageMessage(`Your models already use ${gbText(d.kept_gb)}, so ordinary downloads would pause.`, true);
+  else storageMessage(`${gbText(left)} unassigned` + (d.swap_committed_gb ? ` · swap in use: ${gbText(d.swap_used_gb)} of ${gbText(d.swap_committed_gb)} needed` : ""));
+}
+function renderStorage(d) {
+  lastStorage = d;
+  for (const el of document.querySelectorAll("#storage-form input")) el.disabled = !d;
+  if (!d) { storageMessage("Drive not available."); $("#storage-save").disabled = true; return; }
+  if (storageDirty) return; // never overwrite what is being typed
+  for (const name of STORAGE_FIELDS) { const v = d.settings[name]; storageInput(name).value = v == null ? "" : +v.toFixed(1); }
+  $("#storage-save").disabled = true;
+  storageSummary();
+}
+async function saveStorage(e) {
+  e.preventDefault();
+  const body = Object.fromEntries(STORAGE_FIELDS.map((n) => [n, storageValue(n)]));
+  if (Object.values(body).includes(undefined)) { storageSummary(); return; }
+  $("#storage-save").disabled = true;
+  try {
+    const r = await fetch("api/storage", { method: "POST", headers: { "Content-Type": "application/json", "X-OMA-Token": (initial && initial.token) || "" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status === 403 ? "The dashboard restarted. Reload the page, then save again." : await r.text());
+    storageDirty = false;
+    renderStorage(await r.json());
+    storageMessage("Saved.");
+    await pollFrontier();
+  } catch (err) { storageMessage(`Not saved: ${err.message}`, true); $("#storage-save").disabled = false; }
+}
+async function pollStorage() {
+  if (document.hidden || storageDirty) return;
+  try { const r = await fetch("storage.json"); if (r.ok && !storageDirty) renderStorage(await r.json()); } catch (e) { /* keep last */ }
+}
+
 /* ---------------- new-model scan ---------------- */
 let lastScan = null;
 const DECISION_ICON = { added: "＋", suggest: "★", skip: "–", deferred: "…" };
@@ -785,6 +839,8 @@ async function pollScan() {
 
 /* ---------------- settings controls ---------------- */
 function bindControls() {
+  $("#storage-form").addEventListener("submit", saveStorage);
+  $("#storage-form").addEventListener("input", () => { storageDirty = true; $("#storage-save").disabled = false; storageSummary(); });
   const check = (name, value) => { const el = document.querySelector(`input[name="${name}"][value="${value}"]`); if (el) el.checked = true; };
   check("theme", theme);
   check("units", prefs.units);
@@ -935,6 +991,7 @@ bindReplacements();
 bindPcaTooltips();
 renderFrontier(initial.frontier);
 renderScan(initial.scan);
+renderStorage(initial.storage);
 mergeTelemetry(initial.telemetry);
 if (initial.events) $("#events").textContent = initial.events.join("\n").replace(/^(\d{4}-\d\d-\d\d)T/gm, "").replace(/ {2,}/g, "  ");
 drawNet(false); // first frame synchronously at the right scale (complete page on first paint)
@@ -943,5 +1000,6 @@ setTimeout(() => $(".viz-root").classList.add("ready"), 50); // enable transitio
 setInterval(poll, 2000);
 setInterval(pollNet, 1000);
 setInterval(pollScan, 5000);
+setInterval(pollStorage, 10000);
 setInterval(updateScanLive, 1000);
 setInterval(pollFrontier, 30000);
