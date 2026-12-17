@@ -204,7 +204,9 @@ def demo_scan(now: float | None = None) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def demo_frontier() -> dict[str, Any]:
+def demo_frontier(
+    *, context_k: int = 8, kwh_rate: float = 0.40, weight_mode: str = "anderson"
+) -> dict[str, Any]:
     """3D frontier data (score, storage, estimated VRAM) with replacement proposals."""
     from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
     from offline_model_archive.scan.replace import explanation
@@ -253,10 +255,25 @@ def demo_frontier() -> dict[str, Any]:
                 "download_gb": 0 if b.archived else b.storage_gb,
                 "explanation": explanation(a, b, b.archived, b.storage_gb),
             })  # fmt: skip
-    points = [{**q.__dict__, "on_shell": q.id in shell, "inside_shell": q.archived and q.id not in shell}
+    llm_urls = {
+        q.id: f"https://huggingface.co/models?search={q.name.replace(' ', '+')}"
+        for q in [*archived, *candidates, *refs]
+    }
+    points = [{**q.__dict__, "source_url": llm_urls[q.id], "on_shell": q.id in shell, "inside_shell": q.archived and q.id not in shell}
               for q in [*archived, *candidates, *refs]]  # fmt: skip
+    from offline_model_archive.scan.hardware import AUTHORITATIVE_CATALOG, compute_dual_shell
+
+    hw = compute_dual_shell(
+        archived,
+        list(AUTHORITATIVE_CATALOG),
+        llm_urls=llm_urls,
+        context_k=context_k,
+        kwh_rate=kwh_rate,
+        weight_mode=weight_mode,
+    )
+    hw["scanned_at"] = "2026-12-13T00:00:00"
     return {
         "metric_label": "AA Intelligence Index v5", "vram_label": LABEL, "points": points,
-        "surface": envelope(archived), "proposals": proposals, "storage_limit_gb": 2200,
+        "surface": envelope(archived), "hardware": hw, "proposals": proposals, "storage_limit_gb": 2200,
         "archive_gb": 1650.2, "unscored": ["Gemma 4 31B", "Muse Glimmer 30B", "Devstral Small 2 24B"],
     }  # fmt: skip

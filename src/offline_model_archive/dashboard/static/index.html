@@ -38,6 +38,14 @@
     </div>
   </header>
 
+  <section class="card" aria-label="Dashboard mission" style="padding:10px 16px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;font-size:12px">
+      <div><b>1. Active Archive Sync</b><div class="sub">Tracks new open-weight releases, countdown to next scan, storage budget, and approved frontier swaps.</div></div>
+      <div><b>2. Current Compute Catalog</b><div class="sub">Maintains 30 NEW pre-built PCs &amp; workstations across 22 OEMs/retailers via daily automated scans.</div></div>
+      <div><b>3. LLM ↔ Compute Pair Analysis</b><div class="sub">Strict VRAM fit, Hosted Performance Index, 3-yr TCO &amp; break-even, 3D dual-shell frontier, and PCA biplots.</div></div>
+    </div>
+  </section>
+
   <section class="card" aria-label="Overall progress">
     <div class="stats" id="stats"></div>
     <div class="bar big" id="obar" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100"><span style="width:0"></span></div>
@@ -79,23 +87,89 @@
     <section class="card" id="frontier-card" aria-label="Frontier">
       <div class="card-head">
         <div>
-          <h2 class="title">Frontier: score × storage × VRAM</h2>
-          <div class="sub"><span id="scorelabel">Score</span> · the translucent surface is the best score reachable within each storage and VRAM budget</div>
+          <h2 class="title">Dual Frontier: LLM (score × storage × VRAM) ↔ Compute Hardware (tok/s × price × VRAM)</h2>
+          <div class="sub"><span id="scorelabel">Score</span> · LLM shell rises from floor, Compute Hardware shell descends from ceiling; closest pairs across shells represent highest combined value</div>
         </div>
         <div class="controls">
+          <fieldset class="seg" id="w-mode">
+            <legend class="vh">Index weighting</legend>
+            <input type="radio" name="wmode" id="wm-anderson" value="anderson" checked><label for="wm-anderson" title="Anderson (2008) inverse-covariance weighting">Anderson ICW</label>
+            <input type="radio" name="wmode" id="wm-manual" value="manual"><label for="wm-manual" title="Transparent manual weights">Manual</label>
+          </fieldset>
+          <fieldset class="seg" id="ctx-len">
+            <legend class="vh">Context length</legend>
+            <input type="radio" name="ctxlen" id="ctx-8" value="8" checked><label for="ctx-8">8k</label>
+            <input type="radio" name="ctxlen" id="ctx-32" value="32"><label for="ctx-32">32k</label>
+            <input type="radio" name="ctxlen" id="ctx-128" value="128"><label for="ctx-128">128k</label>
+          </fieldset>
+          <label class="range" for="kwh-city" title="US residential electricity rate presets">City
+            <select id="kwh-city" style="font:inherit;font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;background:var(--surface-1);color:var(--text-primary)">
+              <option value="custom" selected>Custom ($0.40)</option>
+              <option value="0.44">San Diego, CA ($0.44)</option>
+              <option value="0.42">Honolulu, HI ($0.42)</option>
+              <option value="0.38">San Francisco, CA ($0.38)</option>
+              <option value="0.32">Los Angeles, CA ($0.32)</option>
+              <option value="0.31">Boston, MA ($0.31)</option>
+              <option value="0.28">New York, NY ($0.28)</option>
+              <option value="0.17">US Average ($0.17)</option>
+              <option value="0.17">Chicago, IL ($0.17)</option>
+              <option value="0.15">Austin, TX ($0.15)</option>
+              <option value="0.15">Dallas, TX ($0.15)</option>
+              <option value="0.15">Denver, CO ($0.15)</option>
+              <option value="0.15">Phoenix, AZ ($0.15)</option>
+              <option value="0.15">Miami, FL ($0.15)</option>
+              <option value="0.15">Atlanta, GA ($0.15)</option>
+              <option value="0.13">Seattle, WA ($0.13)</option>
+            </select>
+          </label>
+          <label class="range" for="kwh-rate" title="Electricity rate for 3-year TCO ($0.08–$0.55/kWh)">$/kWh
+            <input type="range" id="kwh-rate" min="0.08" max="0.55" step="0.01" value="0.40" aria-describedby="kwh-out" style="width:96px">
+            <output id="kwh-out" for="kwh-rate">$0.40</output>
+          </label>
+          <label class="switch">
+            <input type="checkbox" role="switch" id="show-hw" checked>
+            <span class="track" aria-hidden="true"></span>
+            <span>Hardware shell</span>
+          </label>
           <fieldset class="seg" id="view3d">
             <legend class="vh">View</legend>
             <input type="radio" name="view3d" id="v-3d" value="3d"><label for="v-3d">3D</label>
-            <input type="radio" name="view3d" id="v-storage" value="storage"><label for="v-storage">Storage × Score</label>
-            <input type="radio" name="view3d" id="v-vram" value="vram"><label for="v-vram">VRAM × Score</label>
+            <input type="radio" name="view3d" id="v-storage" value="storage"><label for="v-storage">Storage/Price × Z</label>
+            <input type="radio" name="view3d" id="v-vram" value="vram"><label for="v-vram">VRAM × Z</label>
             <input type="radio" name="view3d" id="v-top" value="top"><label for="v-top">Top</label>
           </fieldset>
         </div>
       </div>
-      <div class="legend"><span style="--c:var(--series-1)">On the surface</span><span class="hollow">Inside the shell</span><span class="diamond" style="--c:var(--series-2)">Candidate</span><span style="--c:var(--muted)">Reference</span></div>
-      <div class="chartbox tall"><canvas id="f3d" tabindex="0" role="img" aria-label="3D chart of score against storage and estimated VRAM; use the table view for the same data"></canvas><div class="tip" id="f3tip"></div></div>
-      <div class="sub hint">Drag to rotate · scroll to zoom · arrow keys rotate · <span id="f-unscored"></span></div>
-      <details><summary>Table view</summary><table class="t" id="ptable"></table></details>
+      <div style="display:flex;gap:16px;align-items:stretch;flex-wrap:wrap">
+        <div style="flex:0 0 240px;display:flex;flex-direction:column;gap:10px;padding-top:6px">
+          <div class="legend" style="flex-direction:column;align-items:flex-start;gap:6px"><span style="--c:var(--series-1)">LLM frontier (0–100 ↑)</span><span class="hollow">Inside shell</span><span class="diamond" style="--c:var(--series-2)">Candidate / Best pair</span><span style="--c:var(--good)">Hardware frontier (0–100 ↑)</span><span style="--c:var(--muted)">Reference</span></div>
+          <label class="switch" title="Allow mouse wheel to zoom 3D view without holding Ctrl">
+            <input type="checkbox" role="switch" id="wheel-zoom">
+            <span class="track" aria-hidden="true"></span>
+            <span>Wheel zoom (else Ctrl+scroll)</span>
+          </label>
+          <div class="sub hint" style="line-height:1.45">Drag to orbit · Ctrl+scroll or +/− to zoom · arrow keys rotate · scroll normally anywhere to scroll page.<br><span id="f-unscored"></span></div>
+        </div>
+        <div class="chartbox tall" style="flex:1 1 540px;min-width:300px"><canvas id="f3d" tabindex="0" role="img" aria-label="3D dual-shell chart of LLM score and Compute Hardware efficiency against storage/price and VRAM"></canvas><div class="tip" id="f3tip"></div></div>
+      </div>
+      <div id="hw-pairs-wrap" style="margin-top:12px">
+        <div class="sub" id="hw-pairs-sub" style="margin-bottom:6px"></div>
+        <table class="t" id="hw-pairs-table"></table>
+      </div>
+      <details id="indices-card" style="margin-top:10px"><summary>How the Indices Are Built</summary><div id="indices-body" style="padding:8px 0"></div></details>
+      <details><summary>LLM table view</summary><table class="t" id="ptable"></table></details>
+      <details><summary>Compute hardware catalog</summary><table class="t" id="hwtable"></table></details>
+    </section>
+
+    <section class="card" id="pca-card" aria-label="3D PCA Biplots">
+      <div class="card-head">
+        <div>
+          <h2 class="title">Rotatable 3D PCA Biplots (PC1 × PC2 × PC3)</h2>
+          <div class="sub">3D principal components of standardized LLM and Compute Hardware feature matrices · click &amp; drag to rotate · scroll passes through to page · hover dots for full specs</div>
+        </div>
+      </div>
+      <div id="pca-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:20px;position:relative"></div>
+      <div class="tip" id="pcatip"></div>
     </section>
 
   <section class="card" id="repl-card" aria-label="Replacements">
@@ -120,8 +194,9 @@
   <section class="card" id="scan-card" aria-label="New model scan">
     <div class="card-head">
       <div>
-        <h2 class="title">New model scan</h2>
+        <h2 class="title">New model &amp; hardware scan</h2>
         <div class="sub" id="scan-sub">no scan yet</div>
+        <div class="sub" id="scan-live" aria-live="polite" style="margin-top:4px"></div>
       </div>
       <fieldset class="seg" id="scanfilter">
         <legend class="vh">Candidates to show</legend>
@@ -131,10 +206,28 @@
     </div>
     <ul class="srcs" id="scan-sources" aria-label="Sources"></ul>
     <div class="scan-wrap" id="scan-table"></div>
-    <p class="credits">Data: <a href="https://artificialanalysis.ai/" rel="noreferrer">Artificial Analysis</a> ·
-      <a href="https://openrouter.ai/models" rel="noreferrer">OpenRouter</a> ·
-      <a href="https://epoch.ai/data/ai-models" rel="noreferrer">Epoch AI</a> (CC BY 4.0) ·
-      <a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" rel="noreferrer">LMArena</a> ·
+    <p class="credits"><b>Top 10 LLM Repositories:</b>
+      <a href="https://huggingface.co/models" target="_blank" rel="noopener noreferrer">Hugging Face Hub</a> ·
+      <a href="https://github.com/" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+      <a href="https://modelscope.cn/models" target="_blank" rel="noopener noreferrer">ModelScope</a> ·
+      <a href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">Ollama Library</a> ·
+      <a href="https://www.kaggle.com/models" target="_blank" rel="noopener noreferrer">Kaggle Models</a> ·
+      <a href="https://www.together.ai/models" target="_blank" rel="noopener noreferrer">Together AI</a> ·
+      <a href="https://deepinfra.com/models" target="_blank" rel="noopener noreferrer">DeepInfra</a> ·
+      <a href="https://fireworks.ai/models" target="_blank" rel="noopener noreferrer">Fireworks AI</a> ·
+      <a href="https://replicate.com/explore" target="_blank" rel="noopener noreferrer">Replicate</a> ·
+      <a href="https://www.runpod.io/" target="_blank" rel="noopener noreferrer">RunPod</a><br>
+      <b>Top 10 LLM Benchmarks:</b>
+      <a href="https://lmarena.ai/" target="_blank" rel="noopener noreferrer">LMArena</a> ·
+      <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener noreferrer">Artificial Analysis</a> ·
+      <a href="https://livebench.ai/" target="_blank" rel="noopener noreferrer">LiveBench</a> ·
+      <a href="https://livecodebench.github.io/" target="_blank" rel="noopener noreferrer">LiveCodeBench</a> ·
+      <a href="https://www.swebench.com/" target="_blank" rel="noopener noreferrer">SWE-bench</a> ·
+      <a href="https://benchlm.com/" target="_blank" rel="noopener noreferrer">BenchLM</a> ·
+      <a href="https://llm-stats.com/" target="_blank" rel="noopener noreferrer">LLM Stats</a> ·
+      <a href="https://www.onyx.app/" target="_blank" rel="noopener noreferrer">Onyx AI Leaderboard</a> ·
+      <a href="https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard" target="_blank" rel="noopener noreferrer">BenchLeader</a> ·
+      <a href="https://epoch.ai/data/ai-models" target="_blank" rel="noopener noreferrer">Epoch AI</a></p>
       <a href="https://huggingface.co/" rel="noreferrer">Hugging Face</a> ·
       <a href="https://www.modelscope.cn/" rel="noreferrer">ModelScope</a> ·
       <a href="https://ollama.com/library" rel="noreferrer">Ollama</a></p>
