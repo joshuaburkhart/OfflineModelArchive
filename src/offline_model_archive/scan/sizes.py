@@ -13,9 +13,10 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from offline_model_archive.scan.http import Fetcher
+if TYPE_CHECKING:
+    from offline_model_archive.scan.http import Fetcher
 
 QUANT_RE = re.compile(
     r"(UD-)?(IQ\d_[A-Z0-9]+(?:_[A-Z]+)?|Q\d_K_[A-Z]+|Q\d_K|Q\d_\d|Q\d_[A-Z]+|MXFP4(?:_MOE)?|NVFP4|BF16|F16)",

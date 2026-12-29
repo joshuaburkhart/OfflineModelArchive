@@ -23,6 +23,7 @@ from offline_model_archive.perf import perf_points
 from offline_model_archive.telemetry import Telemetry
 
 STATIC = {
+    "/stability.js": "application/javascript",
     "/app.js": "application/javascript",
     "/prefs.js": "application/javascript",
     "/frontier3d.js": "application/javascript",
@@ -213,6 +214,8 @@ def render_index(provider: DataProvider, token: str = "") -> bytes:
     # Inline the first frame so the page is complete on first paint (and for screenshots).
     blob = json.dumps(initial).replace("</", "<\\/")
     page = _static("index.html").decode()
+    if isinstance(provider, DemoProvider):
+        page = page.replace("<!--MODE-->", " · Demo archive (simulated data)")
     return page.replace(
         "<!--INITIAL_DATA-->", f'<script id="initial" type="application/json">{blob}</script>'
     ).encode()

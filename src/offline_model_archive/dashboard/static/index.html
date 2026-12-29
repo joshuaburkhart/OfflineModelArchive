@@ -12,7 +12,7 @@
 <div class="viz-root">
   <header class="top">
     <div class="top-title">
-      <h1>Offline model archive</h1>
+      <h1>Offline model archive<!--MODE--></h1>
       <div class="sub" id="sub" aria-live="polite">connecting…</div>
     </div>
     <div class="toolbar" role="group" aria-label="Display settings">
@@ -37,6 +37,18 @@
       </fieldset>
     </div>
   </header>
+
+  <section class="card" id="stability" aria-label="Synthetic frontier study">
+    <h2 class="title">Frontier stability · Synthetic study 655</h2>
+    <p>Should we show how often models stay on the frontier? Compare the largest mean membership loss across 8, 32 and 128 candidates with a 10% tolerance.</p>
+    <label>Shared noise per axis <input id="sharing" type="range" min="50" max="100" value="80"> <output id="share-value" for="sharing">80%</output></label>
+    <label>Original frontier <select id="layout"><option value="all">All candidates</option><option value="one">One candidate</option></select></label>
+    <div id="loss-results" aria-live="polite"></div>
+    <details><summary>Study status and interpretation</summary>
+      <p>Each axis switches between a common error and individual errors. The rows vary whether those switches coincide. Loss is the fraction of candidates appearing in only one of the original and perturbed frontiers, among those appearing in either.</p>
+      <p>Study 337, job 16113967 · 65,536 draws per cell. The unit-amplitude 95% simultaneous bounds meet the precision target after exact reduction. Study 655 stopped before a pilot. These synthetic results do not measure the archive below.</p>
+    </details>
+  </section>
 
   <section class="card" aria-label="Dashboard mission" style="padding:10px 16px">
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;font-size:12px">
@@ -257,6 +269,7 @@
 </div>
 <!--INITIAL_DATA-->
 <script src="frontier3d.js"></script>
+<script src="stability.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

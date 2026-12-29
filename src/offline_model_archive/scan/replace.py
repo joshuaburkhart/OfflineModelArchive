@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from offline_model_archive.config import Config
-from offline_model_archive.downloader import on_disk
 from offline_model_archive.events import EventLog, read_json, write_json_atomic
 from offline_model_archive.manifest import ManifestModel, load_manifest
 from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
@@ -345,6 +344,8 @@ def removal_targets(cfg: Config) -> dict[str, str]:
 
 
 def _complete(cfg: Config, m: ManifestModel) -> bool:
+    from offline_model_archive.downloader import on_disk
+
     d = cfg.paths.model_dir(m.tier, m.id)
     return (d / "SHA256SUMS").exists() and all(
         on_disk(cfg.paths.file_path(m.tier, m.id, f.path), f.size)[1] for f in m.files

@@ -212,3 +212,12 @@ table.scan .why { color: var(--text-secondary); }
 .storage-foot { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12.5px; color: var(--text-secondary); }
 .storage-foot .bad, .repl .nofit { color: var(--crit-text); }
 .btn:disabled { opacity: .5; cursor: default; }
+
+#stability { padding:16px; font-size:14px }
+#stability label { display:inline-block; margin:0 18px 12px 0 }
+#stability input { vertical-align:middle; accent-color:var(--series-1) }
+.loss-row { display:grid; grid-template-columns:120px 1fr 160px 150px; gap:10px; align-items:center; margin:8px 0; font-variant-numeric:tabular-nums }
+.loss-bar { position:relative; background:var(--track); height:12px }
+.loss-bar i { display:block; height:100%; background:var(--series-1) }
+.loss-bar::after { content:""; position:absolute; left:20%; top:-3px; height:18px; border-left:2px solid var(--text-primary) }
+@media(max-width:760px) { .loss-row { grid-template-columns:1fr 1fr; font-size:12px } }
