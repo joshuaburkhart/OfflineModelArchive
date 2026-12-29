@@ -227,3 +227,10 @@ table.scan .why { color: var(--text-secondary); }
   .repl .actions, .storage-foot { flex-wrap:wrap }
   .repl .badge { white-space:normal }
 }
+@media(max-width:1000px) {
+  .card, .grid > * { min-width:0 }
+  .card-head { flex-wrap:wrap }
+  .controls, .toolbar { justify-content:flex-start; max-width:100% }
+  .card details, #pca-card, #frontier-card { overflow-x:auto }
+  .grid.main, .grid.net { grid-template-columns:minmax(0,1fr) }
+}

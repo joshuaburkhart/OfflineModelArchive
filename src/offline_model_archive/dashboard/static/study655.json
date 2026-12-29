@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "study": 655,
+  "job": "16113967",
+  "revision": "51eddde",
+  "tolerance": 0.10,
+  "sizes": [8, 32, 128],
+  "layouts": {
+    "all": {"bounds": [0.440803, 0.458463], "singleAxis": 0.37109375},
+    "one": {"bounds": [0.253576, 0.271235], "singleAxis": 0.125}
+  }
+}

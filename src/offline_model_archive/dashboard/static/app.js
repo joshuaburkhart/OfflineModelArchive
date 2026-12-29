@@ -60,7 +60,7 @@ function renderState(st) {
   lastState = st;
   if (!st) { $("#sub").textContent = "waiting for manager state…"; return; }
   const age = Date.now() / 1000 - (st.updated_epoch || Date.parse(st.updated) / 1000);
-  $("#sub").innerHTML = `State updated ${esc(st.updated.replace("T", " "))} · ` +
+  $("#sub").innerHTML = demoMode ? "Simulated activity · No downloads or file changes" : `State updated ${esc(st.updated.replace("T", " "))} · ` +
     (age < 20 ? "manager running" : `<b>manager not responding (${Math.round(age)}s)</b>`) +
     ` · drive free ${bytes(st.free_bytes)}`;
   const pct = (100 * st.done_bytes) / Math.max(st.total_bytes, 1);
@@ -83,7 +83,7 @@ function renderState(st) {
   const tiers = {};
   st.models.forEach((m) => (tiers[m.tier] ??= { label: m.tier_label, ms: [] }).ms.push(m));
   const hiddenTotal = prefs.hideDone ? counts.done || 0 : 0;
-  $("#queue").innerHTML = `<h2 class="title">Download queue</h2><div class="sub">Status · model · minimum hardware · progress · size · speed · ETA` +
+  $("#queue").innerHTML = `<h2 class="title">Download queue${demoMode ? " · Simulated" : ""}</h2><div class="sub">Status · model · minimum hardware · progress · size · speed · ETA` +
     (hiddenTotal ? ` · ${hiddenTotal} completed hidden` : "") + `</div>` +
     Object.values(tiers).map((t) => {
       const d = t.ms.reduce((a, m) => a + m.done_bytes, 0), T = t.ms.reduce((a, m) => a + m.total_bytes, 0);
@@ -484,7 +484,7 @@ function renderReplacements(d) {
     <div class="repl${selected === p.id ? " active" : ""}" data-i="${i}" tabindex="0">
       <div><span class="badge b-${p.status}">${esc(proposalStatus(p.status))}</span>
         <p style="margin-top:6px">${esc(p.explanation)}</p>
-        <div class="chips"><span>net space freed ${gbText(p.frees_gb)}</span>${p.download_gb ? `<span>downloads ${gbText(p.download_gb)} first</span>` : "<span>replacement already archived</span>"}
+        <div class="chips"><span>estimated space saved ${gbText(p.frees_gb)}</span>${p.download_gb ? `<span>download size ${gbText(p.download_gb)}</span>` : "<span>replacement already archived</span>"}
           <span>VRAM ${p.remove.vram_gb} → ${p.keep.vram_gb} GB</span><span>score ${p.remove.score} → ${p.keep.score}</span></div>${p.status === "proposed" && p.download_gb && p.fit ? `<p class="${p.fit.ok ? "sub" : "nofit"}" style="margin-top:6px">${esc(p.fit.reason)}${p.fit.ok ? "" : " Change the storage allocation to approve this."}</p>` : ""}</div>
       <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}"${p.fit && !p.fit.ok ? " disabled" : ""}>${demoMode ? "Simulate approval" : "Approve"}</button><button type="button" class="btn" data-act="reject" data-i="${i}">${demoMode ? "Simulate rejection" : "Reject"}</button>` : ""}
         <button type="button" class="btn" data-act="show" data-i="${i}" aria-pressed="${selected === p.id}">${selected === p.id ? "Hide" : "Show"} in 3D</button></div>

@@ -43,7 +43,7 @@ class DemoSession(unittest.TestCase):
             expected[row["id"]] = result["status"]
             self.request(path, "POST", 409)
         self.assertEqual(list(expected.values()), ["approved", "approved", "rejected"])
-        for ctx, rate, mode in product([8, 16], [0.4, 0.2], ["anderson", "manual"]):
+        for ctx, rate, mode in product([8, 16, 32, 128], [0.4, 0.2], ["anderson", "manual"]):
             path = f"/frontier.json?context_k={ctx}&kwh_rate={rate}&weight_mode={mode}"
             props = json.loads(self.request(path))["proposals"]
             self.assertEqual({p["id"]: p["status"] for p in props}, expected)
@@ -53,3 +53,21 @@ class DemoSession(unittest.TestCase):
         self.assertEqual({p["id"]: p["status"] for p in data["frontier"]["proposals"]}, expected)
         fresh = DemoProvider().frontier()
         self.assertTrue(all(p["status"] == "proposed" for p in fresh["proposals"]))
+
+    def test_demo_actions_have_no_archive_effects(self) -> None:
+        from unittest.mock import patch
+
+        provider = DemoProvider()
+        proposal = provider.frontier()["proposals"][0]
+        with (
+            patch("offline_model_archive.scan.replace.approve") as approve,
+            patch("offline_model_archive.scan.replace.reject") as reject,
+            patch("offline_model_archive.events.write_json_atomic") as write,
+        ):
+            provider.decide(proposal["id"], "approve")
+            updated = provider.save_storage({"allocation_gb": 1199})
+            self.assertEqual(updated["settings"]["allocation_gb"], 1199)
+            self.assertEqual(DemoProvider().storage()["settings"]["allocation_gb"], 1200)
+            approve.assert_not_called()
+            reject.assert_not_called()
+            write.assert_not_called()

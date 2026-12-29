@@ -40,13 +40,13 @@
 
   <section class="card" id="stability" aria-label="Synthetic frontier study">
     <h2 class="title">Frontier stability · Synthetic study 655</h2>
-    <p>Should we show how often models stay on the frontier? Compare the largest mean membership loss across 8, 32 and 128 candidates with a 10% tolerance.</p>
+    <p>When should the display show membership stability? Compare the largest mean membership loss across 8, 32 and 128 candidates with a 10% tolerance.</p>
     <label>Shared noise per axis <input id="sharing" type="range" min="50" max="100" value="80"> <output id="share-value" for="sharing">80%</output></label>
     <label>Original frontier <select id="layout"><option value="all">All candidates</option><option value="one">One candidate</option></select></label>
     <div id="loss-results" aria-live="polite"></div>
     <details><summary>Study status and interpretation</summary>
-      <p>Each axis switches between a common error and individual errors. The rows vary whether those switches coincide. Loss is the fraction of candidates appearing in only one of the original and perturbed frontiers, among those appearing in either.</p>
-      <p>Study 337, job 16113967 · 65,536 draws per cell. The unit-amplitude 95% simultaneous bounds meet the precision target after exact reduction. Study 655 stopped before a pilot. These synthetic results do not measure the archive below.</p>
+      <p>Each axis switches between a common error and individual errors. The rows vary whether those switches coincide. At least 50% sharing is needed for the two individual-error switches to be disjoint. Jaccard loss is the fraction of candidates appearing in only one of the original and perturbed frontiers, among those appearing in either.</p>
+      <p>Study 337, job 16113967 · 65,536 draws per cell. The intervals use simultaneous 95% bounds at unit amplitude. The post hoc analysis in study 655 met the precision target without a pilot. These synthetic results do not measure the archive below.</p>
     </details>
   </section>
 
@@ -213,7 +213,7 @@
     <div class="card" id="queue" aria-label="Download queue"></div>
     <div>
       <div class="card">
-        <h2 class="title">Recent events</h2>
+        <h2 class="title">Recent events<!--SAMPLE--></h2>
         <pre id="events" tabindex="0"></pre>
       </div>
     </div>
@@ -221,7 +221,7 @@
   <section class="card" id="scan-card" aria-label="New model scan">
     <div class="card-head">
       <div>
-        <h2 class="title">New model &amp; hardware scan</h2>
+        <h2 class="title">New model &amp; hardware scan<!--SAMPLE--></h2>
         <div class="sub" id="scan-sub">no scan yet</div>
         <div class="sub" id="scan-live" aria-live="polite" style="margin-top:4px"></div>
       </div>

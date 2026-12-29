@@ -212,6 +212,7 @@ def render_index(provider: DataProvider, token: str = "") -> bytes:
     initial = {
         "token": token,
         "mode": "demo" if isinstance(provider, DemoProvider) else "live",
+        "study": json.loads(_static("study655.json")),
         "frontier": provider.frontier(),
         "state": provider.state(),
         "perf": provider.perf(),
