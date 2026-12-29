@@ -221,3 +221,9 @@ table.scan .why { color: var(--text-secondary); }
 .loss-bar i { display:block; height:100%; background:var(--series-1) }
 .loss-bar::after { content:""; position:absolute; left:20%; top:-3px; height:18px; border-left:2px solid var(--text-primary) }
 @media(max-width:760px) { .loss-row { grid-template-columns:1fr 1fr; font-size:12px } }
+#demo-decisions { border-left:3px solid var(--series-1); padding-left:10px; font-size:14px }
+@media(max-width:760px) {
+  .repl { grid-template-columns: minmax(0,1fr); overflow-wrap:anywhere }
+  .repl .actions, .storage-foot { flex-wrap:wrap }
+  .repl .badge { white-space:normal }
+}

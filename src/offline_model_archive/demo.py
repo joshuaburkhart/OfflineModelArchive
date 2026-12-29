@@ -220,7 +220,6 @@ def demo_frontier(
 ) -> dict[str, Any]:
     """3D frontier data (score, storage, estimated VRAM) with replacement proposals."""
     from offline_model_archive.scan.frontier import Point3, dominates, envelope, pareto
-    from offline_model_archive.scan.replace import explanation
     from offline_model_archive.vram import LABEL, estimate_from_bytes
 
     def p(mid: str, name: str, score: float, storage: float, weights: float) -> Point3:
@@ -264,7 +263,7 @@ def demo_frontier(
                          "archived": b.archived},
                 "frees_gb": round(a.storage_gb - (0 if b.archived else b.storage_gb), 1),
                 "download_gb": 0 if b.archived else b.storage_gb,
-                "explanation": explanation(a, b, b.archived, b.storage_gb),
+                "explanation": f"{b.name} would replace {a.name} in this example. No files change.",
             })  # fmt: skip
     llm_urls = {
         q.id: f"https://huggingface.co/models?search={q.name.replace(' ', '+')}"

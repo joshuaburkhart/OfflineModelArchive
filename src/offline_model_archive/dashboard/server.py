@@ -13,6 +13,7 @@ import http.server
 import json
 import secrets
 import socketserver
+import threading
 from importlib import resources
 from typing import Any, Protocol
 from urllib.parse import parse_qs, unquote
@@ -156,6 +157,8 @@ class DemoProvider:
         from offline_model_archive.demo import demo_frontier, demo_storage
 
         self._frontier = demo_frontier()
+        self._decisions: dict[str, str] = {}
+        self._lock = threading.Lock()
         self._storage = demo_storage()
 
     def storage(self) -> dict[str, Any] | None:
@@ -176,21 +179,26 @@ class DemoProvider:
     ) -> dict[str, Any] | None:
         from offline_model_archive.demo import demo_frontier
 
-        if context_k == 8 and abs(kwh_rate - 0.40) < 1e-9 and weight_mode == "anderson":
-            return self._frontier
-        return demo_frontier(context_k=context_k, kwh_rate=kwh_rate, weight_mode=weight_mode)
+        data = self._frontier
+        if context_k != 8 or abs(kwh_rate - 0.40) >= 1e-9 or weight_mode != "anderson":
+            data = demo_frontier(context_k=context_k, kwh_rate=kwh_rate, weight_mode=weight_mode)
+        # Chart settings change the comparison, never the session's proposal decisions.
+        with self._lock:
+            proposals = [
+                {**p, "status": self._decisions.get(p["id"], p["status"])}
+                for p in data["proposals"]
+            ]
+        return {**data, "proposals": proposals}
 
     def decide(self, proposal_id: str, action: str) -> dict[str, Any]:
-        for p in self._frontier["proposals"]:
-            if p["id"] == proposal_id:
-                if p["status"] != "proposed":
-                    raise ValueError(f"proposal is already {p['status']}")
-                p["status"] = (
-                    "downloading-replacement"
-                    if action == "approve" and not p["keep"]["archived"]
-                    else ("approved" if action == "approve" else "rejected")
-                )
-                return p
+        with self._lock:
+            if proposal_id in self._decisions:
+                raise ValueError(f"proposal is already {self._decisions[proposal_id]}")
+            for p in self._frontier["proposals"]:
+                if p["id"] == proposal_id:
+                    status = {"approve": "approved", "reject": "rejected"}[action]
+                    self._decisions[proposal_id] = status
+                    return {**p, "status": status}
         raise KeyError(proposal_id)
 
 
@@ -203,6 +211,7 @@ def _static(name: str) -> bytes:
 def render_index(provider: DataProvider, token: str = "") -> bytes:
     initial = {
         "token": token,
+        "mode": "demo" if isinstance(provider, DemoProvider) else "live",
         "frontier": provider.frontier(),
         "state": provider.state(),
         "perf": provider.perf(),
@@ -215,7 +224,9 @@ def render_index(provider: DataProvider, token: str = "") -> bytes:
     blob = json.dumps(initial).replace("</", "<\\/")
     page = _static("index.html").decode()
     if isinstance(provider, DemoProvider):
-        page = page.replace("<!--MODE-->", " · Demo archive (simulated data)")
+        page = page.replace("<!--MODE-->", " · Demo archive").replace(
+            "<!--SAMPLE-->", " · Simulated"
+        )
     return page.replace(
         "<!--INITIAL_DATA-->", f'<script id="initial" type="application/json">{blob}</script>'
     ).encode()

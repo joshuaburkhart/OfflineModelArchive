@@ -482,21 +482,33 @@ function renderReplacements(d) {
     ` · archive ${gbText(d.archive_gb)}` + (limit ? ` of a ${gbText(limit)} limit` : " (no storage limit set)");
   $("#repl-list").innerHTML = props.map((p, i) => `
     <div class="repl${selected === p.id ? " active" : ""}" data-i="${i}" tabindex="0">
-      <div><span class="badge b-${p.status}">${esc(p.status.replace(/-/g, " "))}</span>
+      <div><span class="badge b-${p.status}">${esc(proposalStatus(p.status))}</span>
         <p style="margin-top:6px">${esc(p.explanation)}</p>
         <div class="chips"><span>net space freed ${gbText(p.frees_gb)}</span>${p.download_gb ? `<span>downloads ${gbText(p.download_gb)} first</span>` : "<span>replacement already archived</span>"}
           <span>VRAM ${p.remove.vram_gb} → ${p.keep.vram_gb} GB</span><span>score ${p.remove.score} → ${p.keep.score}</span></div>${p.status === "proposed" && p.download_gb && p.fit ? `<p class="${p.fit.ok ? "sub" : "nofit"}" style="margin-top:6px">${esc(p.fit.reason)}${p.fit.ok ? "" : " Change the storage allocation to approve this."}</p>` : ""}</div>
-      <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}"${p.fit && !p.fit.ok ? " disabled" : ""}>Approve</button><button type="button" class="btn" data-act="reject" data-i="${i}">Reject</button>` : ""}
+      <div class="actions">${p.status === "proposed" ? `<button type="button" class="btn primary" data-act="approve" data-i="${i}"${p.fit && !p.fit.ok ? " disabled" : ""}>${demoMode ? "Simulate approval" : "Approve"}</button><button type="button" class="btn" data-act="reject" data-i="${i}">${demoMode ? "Simulate rejection" : "Reject"}</button>` : ""}
         <button type="button" class="btn" data-act="show" data-i="${i}" aria-pressed="${selected === p.id}">${selected === p.id ? "Hide" : "Show"} in 3D</button></div>
     </div>`).join("");
+}
+
+function proposalStatus(status) {
+  if (demoMode) return "Demo · " + status;
+  const labels = {
+    approved: "Approved · awaiting verification check",
+    "downloading-replacement": "Approved · transfer requested",
+    done: "Replacement verified · previous model retired",
+  };
+  return labels[status] || status.replace(/-/g, " ");
 }
 
 async function decide(p, action) {
   if (action === "approve") {
     $("#confirm-text").textContent = p.explanation;
-    $("#confirm-note").textContent = p.download_gb
+    $("#confirm-note").textContent = demoMode
+      ? "Only the demo status changes. All tabs share it until the server restarts."
+      : p.download_gb
       ? `${p.keep.name} (${gbText(p.download_gb)}) is downloaded first. ${p.remove.name} is deleted from the drive only after it verifies.`
-      : `${p.remove.name} will be deleted from the drive. ${p.keep.name} is already archived and verified.`;
+      : `${p.remove.name} will be deleted from the drive. ${p.keep.name} is archived. Removal requires a verified replacement.`;
     const dlg = $("#confirm");
     dlg.showModal();
     const answer = await new Promise((res) => dlg.addEventListener("close", () => res(dlg.returnValue), { once: true }));
@@ -524,12 +536,14 @@ function bindReplacements() {
   };
   for (const ev of ["mouseover", "mouseout", "focusin", "focusout"]) list.addEventListener(ev, hover);
 }
+let frontierRequest = 0;
 async function pollFrontier() {
+  const request = ++frontierRequest;
   if (document.hidden) return;
   try {
     const r = await fetch(`frontier.json?context_k=${encodeURIComponent(hwCtxK)}&kwh_rate=${encodeURIComponent(hwKwhRate)}&weight_mode=${encodeURIComponent(hwWeightMode)}`);
     const d = r.ok ? await r.json() : null;
-    if (d) renderFrontier(d);
+    if (d && request === frontierRequest) renderFrontier(d);
   } catch (e) { /* keep last */ }
 }
 
@@ -756,7 +770,7 @@ async function saveStorage(e) {
     if (!r.ok) throw new Error(r.status === 403 ? "The dashboard restarted. Reload the page, then save again." : await r.text());
     storageDirty = false;
     renderStorage(await r.json());
-    storageMessage("Saved.");
+    storageMessage(demoMode ? "Simulated until server restart. Disk settings unchanged." : "Saved.");
     await pollFrontier();
   } catch (err) { storageMessage(`Not saved: ${err.message}`, true); $("#storage-save").disabled = false; }
 }
@@ -907,6 +921,13 @@ canvas.addEventListener("mouseleave", () => { net.hoverX = null; if (reducedMoti
 bindControls();
 buildLegend();
 const initial = JSON.parse(($("#initial") || { textContent: "{}" }).textContent || "{}");
+const demoMode = initial.mode === "demo";
+if (demoMode) {
+  $("#demo-decisions").hidden = false;
+  $("#confirm-title").textContent = "Simulate approval?";
+  $("#confirm-ok").textContent = "Simulate approval";
+  $("#storage-save").textContent = "Simulate allocation";
+}
 renderState(initial.state);
 Frontier3D.attach($("#f3d"), $("#f3tip"), (id) => highlightRugTicks(id));
 Frontier3D.setView(prefs.view3d);

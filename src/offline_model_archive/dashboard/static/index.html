@@ -68,7 +68,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="title">Network</h2>
+          <h2 class="title">Network<!--SAMPLE--></h2>
           <div class="sub">Download speed history · updates every second</div>
         </div>
         <div class="controls">
@@ -90,11 +90,11 @@
       <div class="sub" id="netnote"></div>
     </div>
     <div class="card">
-      <h2 class="title">Archive drive</h2>
+      <h2 class="title">Archive drive<!--SAMPLE--></h2>
       <div class="sub">Partition holding the download directory</div>
       <div id="disk"></div>
       <form id="storage-form" class="storage" aria-labelledby="storage-title" novalidate>
-        <h3 id="storage-title">Storage allocation</h3>
+        <h3 id="storage-title">Storage allocation<!--SAMPLE--></h3>
         <label for="st-allocation">Archive allocation</label>
         <span class="gb"><input id="st-allocation" name="allocation_gb" type="number" min="1" step="any" placeholder="No limit" aria-describedby="st-allocation-help"> GB</span>
         <p id="st-allocation-help">The most space your kept models may use. Leave it empty for no limit.</p>
@@ -201,6 +201,8 @@
     <div class="card-head">
       <div>
         <h2 class="title">Replacements</h2>
+        <p id="demo-decisions" hidden>Simulation only. No files are downloaded or deleted.
+          Decisions are shared across tabs until this server restarts.</p>
         <div class="sub" id="repl-sub">No models sit inside the frontier.</div>
       </div>
     </div>
